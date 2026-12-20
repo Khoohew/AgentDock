@@ -1,7 +1,7 @@
 {
   "name": "agentdock",
   "productName": "AgentDock",
-  "version": "1.6.0",
+  "version": "1.7.0",
   "description": "AgentDock：每個帳號一個獨立隔離的瀏覽器容器，點選即用，可同時保持登入，並可手動查詢額度",
   "author": "邱少華 & Claude",
   "license": "MIT",
@@ -17,7 +17,7 @@
     "files": ["main.js", "preload.js", "quota.js", "probe.js", "index.html", "app.css", "app.js", "package.json"]
   },
   "devDependencies": {
-    "electron": "^33.2.0",
+    "electron": "^45.8.2",
     "electron-builder": "^25.1.8"
   }
 }
