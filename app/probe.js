@@ -170,6 +170,32 @@ async function museFetch(defaultId) {
         }
         out.diag2 = 'lazy:' + extra.size;
       }
+      // 點開設定對話框會觸發懶載入 settings chunk，載入後再掃 performance 資源
+      if (!cands.some((c) => /fetchSubscriptionAction/.test(c[1]))) {
+        try {
+          const btns = [...document.querySelectorAll('button,[role="button"],a')];
+          const t = btns.find((b) => /settings|設定|設置/i.test((b.getAttribute('aria-label') || '') + ' ' + (b.textContent || '')))
+            || document.querySelector('[data-hatch-avatar-host], [class*="avatar" i]');
+          if (t) { t.click(); await new Promise((r) => setTimeout(r, 2500)); }
+          const urls2 = new Set();
+          for (const e of performance.getEntriesByType('resource')) if (/_next\/static.*\.js/.test(e.name)) urls2.add(e.name);
+          out.diag2 = (out.diag2 || '') + ' res:' + urls2.size;
+          for (const u of [...urls2].slice(-40)) {
+            try {
+              const js = await (await fetch(u)).text();
+              let m;
+              const re1 = /createServerReference\)?\s*\(\s*["']([0-9a-f]{32,64})["']([\s\S]{0,300}?)[,"']([A-Za-z_$][\w$]{2,60})["']\s*\)/g;
+              while ((m = re1.exec(js))) cands.push([m[1], m[3]]);
+              if (/fetchSubscriptionAction/.test(js)) {
+                const i = js.indexOf('fetchSubscriptionAction');
+                const win = js.slice(Math.max(0, i - 500), i + 100);
+                for (const h of win.matchAll(/["']([0-9a-f]{40})["']/g)) cands.push([h[1], 'fetchSubscriptionAction']);
+              }
+            } catch (e) {}
+          }
+          document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+        } catch (e) {}
+      }
       const uniq = [...new Map(cands.map((c) => [c[0], c])).values()];
       out.diag = 'actions:' + uniq.length;
       const pref = uniq.filter((c) => /subscri|usage|quota|credit|billing|plan/i.test(c[1]));
