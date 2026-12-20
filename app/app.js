@@ -1,4 +1,4 @@
-const VERSION = '1.8';
+const VERSION = '1.9';
 if (!window.api) {
   // 沒有 preload：不是在本程式的視窗裡執行，或 preload 沒載入成功。把現場資訊直接顯示出來。
   document.body.style.cssText = 'display:block;padding:30px;font:14px/1.7 system-ui,"Microsoft JhengHei",sans-serif';
@@ -127,6 +127,13 @@ async function queryQuota() {
   if (!list.length) return toast('目前沒有可查詢額度的帳號（目前支援 Muse）', true);
   list.forEach((a) => busyQuota.add(a.id));
   renderList(); toast('正在查詢額度…');
+  // 還沒開啟過的帳號：先在背景載入頁面（在頁面內查詢才不會被擋）
+  const fresh = list.filter((a) => !views.has(a.id));
+  for (const a of fresh) await ensureView(a);
+  if (fresh.length) {
+    for (const [k, w] of views) w.classList.toggle('hidden', k !== state.active);
+    await sleep(6000);
+  }
   await Promise.all(list.map(async (a) => {
     try {
       let r = null;
@@ -275,5 +282,7 @@ $('#del').onclick = async () => {
   renderList();
   const first = state.accounts.find((a) => a.id === state.active) || state.accounts[0];
   if (first) select(first.id).catch((e) => toast('開啟頁面失敗：' + e.message, true));
+  // 其他帳號也在背景載入，這樣每個帳號都能自動帶出名稱與頭像
+  state.accounts.filter((a) => a !== first).forEach((a, i) => setTimeout(() => ensureView(a).then(() => { for (const [k, w] of views) w.classList.toggle('hidden', k !== state.active); }).catch(() => {}), 2000 * (i + 1)));
   // 注意：啟動時不會自動查詢額度，要按左上角「額度」才會查詢
 })();

@@ -5,8 +5,9 @@ html, body { height: 100%; margin: 0; }
 body { display: flex; background: var(--bg); color: var(--fg); font: 13px/1.4 system-ui, -apple-system, "Microsoft JhengHei", "PingFang TC", sans-serif; }
 #side { width: 250px; flex: none; background: var(--side); border-right: 1px solid var(--line); display: flex; flex-direction: column; padding: 10px 8px; gap: 8px; }
 .head { padding: 2px 6px 0; }
-.byline { font-size: 11px; color: var(--mut); letter-spacing: .3px; }
-.brand { display: flex; align-items: center; justify-content: space-between; margin-top: 1px; }
+.byline { font-size: 11px; min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--mut); letter-spacing: .3px; }
+.brand { display: flex; align-items: baseline; gap: 8px; white-space: nowrap; }
+.brand button { margin-left: auto; align-self: center; }
 .brand .title { font-weight: 800; font-size: 17px; }
 .brand button { font-size: 12px; padding: 3px 10px; }
 #list { flex: 1; overflow: auto; display: flex; flex-direction: column; gap: 2px; }

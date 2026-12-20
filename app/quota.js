@@ -155,7 +155,7 @@ function parseInPage(rawJson) {
   if (o.checkStatus === 401) return { ok: false, needsAuth: true, error: '未登入，請先在右側登入 Muse' };
   const res = parseMuseResponse(o.text || '');
   if (res) { if (o.id) museActionId = o.id; return { ok: true, ...res }; }
-  return { ok: false, error: `讀不到額度（檢查 HTTP ${o.checkStatus}、額度 HTTP ${o.status}）。請確認右側已登入 Muse；仍不行請把這行字回報給開發者` };
+  return { ok: false, error: `讀不到額度（檢查 HTTP ${o.checkStatus}、額度 HTTP ${o.status}、${o.diag || ''} ${o.diag2 || ''} ${String(o.head || '').replace(/\s+/g, ' ').slice(0, 80)}）。請確認右側已登入 Muse；仍不行請把這行字回報給開發者` };
 }
 
 module.exports = { parseInPage, fetchQuota, _test: { parseMuseResponse, actionIdFromScript } };

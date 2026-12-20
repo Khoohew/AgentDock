@@ -102,21 +102,31 @@ async function museFetch(defaultId) {
   const good = (r) => r.status >= 200 && r.status < 300 && /usage/.test(r.text);
   try {
     let id = defaultId, r = await act(id);
+    out.diag = '';
     if (!good(r)) {
-      const srcs = [...document.querySelectorAll('script[src]')].map((x) => x.src).filter((u) => /_next\/static/.test(u));
-      for (const u of srcs.slice(0, 40)) {
+      // 找出頁面載入過的所有腳本，掃描 server action 的 id 與名稱
+      const urls = new Set([...document.querySelectorAll('script[src]')].map((x) => x.src));
+      for (const e of performance.getEntriesByType('resource')) if (/_next\/static.*\.js/.test(e.name)) urls.add(e.name);
+      const cands = [];
+      for (const u of [...urls].filter((x) => /_next\/static/.test(x)).slice(0, 80)) {
         try {
           const js = await (await fetch(u)).text();
-          const pos = js.indexOf('fetchSubscriptionAction');
-          if (pos < 0) continue;
-          const part = js.slice(Math.max(0, pos - 220), pos);
-          const ref = Math.max(0, part.lastIndexOf('createServerReference'));
-          const found = part.slice(ref).split('"').reverse().find((x) => /^[0-9a-fA-F]{32,64}$/.test(x));
-          if (found && found !== id) { id = found; r = await act(id); break; }
+          const re = /createServerReference\)?\(\s*"([0-9a-f]{32,64})"([^)]{0,260}?)"([A-Za-z0-9_$]{3,60})"\s*\)/g;
+          let m; while ((m = re.exec(js))) cands.push([m[1], m[3]]);
         } catch (e) {}
       }
+      out.diag = 'actions:' + cands.length;
+      const pref = cands.filter((c) => /subscri|usage|quota|credit|billing|plan/i.test(c[1]));
+      out.diag += ' match:' + pref.map((c) => c[1]).join('/').slice(0, 120);
+      const seen = new Set([id]);
+      for (const c of pref) {
+        if (seen.has(c[0])) continue; seen.add(c[0]);
+        const r2 = await act(c[0]);
+        if (good(r2)) { r = r2; id = c[0]; break; }
+        if (!out.diag2) out.diag2 = c[1] + ':' + r2.status;
+      }
     }
-    out.status = r.status; out.text = r.text.slice(0, 200000); out.id = id;
+    out.status = r.status; out.text = r.text.slice(0, 200000); out.id = id; out.head = r.text.slice(0, 120);
   } catch (e) { out.text = 'ERR ' + e; }
   return JSON.stringify(out);
 }
