@@ -117,6 +117,36 @@ async function museFetch(defaultId) {
       out.diag2 = u + ':' + r.status + ':' + t.length;
     } catch (e) {}
   }
+  // 3) 攔截頁面自己發的訂閱請求：裝 fetch 鉤子，點開設定讓頁面自己查，截回應
+  try {
+    if (!window.__adHook) {
+      window.__adHook = true; window.__adCap = '';
+      const of = window.fetch;
+      window.fetch = async function (...args) {
+        const r = await of.apply(this, args);
+        try {
+          const h = (args[1] && args[1].headers) || {};
+          const na = h['next-action'] || h['Next-Action'] || (h.get && h.get('next-action'));
+          if (na) { const t = await r.clone().text(); if (/percentUsed|topupBalance|usageRowLabel/.test(t)) window.__adCap = t; }
+        } catch (e) {}
+        return r;
+      };
+    }
+    window.__adCap = '';
+    const btns = [...document.querySelectorAll('button,[role="button"],a')];
+    const t = btns.find((b) => /settings|設定|設置/i.test((b.getAttribute('aria-label') || '') + ' ' + (b.textContent || '')))
+      || document.querySelector('[data-hatch-avatar-host], [class*="avatar" i]');
+    if (t) {
+      t.click();
+      for (let i = 0; i < 12 && !window.__adCap; i++) await new Promise((r) => setTimeout(r, 500));
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    }
+    if (window.__adCap) {
+      out.status = 200; out.text = window.__adCap.slice(0, 200000); out.diag = 'intercept';
+      return JSON.stringify(out);
+    }
+    out.diag2 = 'intercept:miss';
+  } catch (e) { out.diag2 = 'intercept:err'; }
   const paths = [...new Set([location.pathname || '/', '/subscriptions', '/'])];
   const act = async (id) => {
     let last = { status: 0, text: '' };
