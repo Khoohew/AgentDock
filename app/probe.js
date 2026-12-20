@@ -2,7 +2,7 @@
 // 這個函式會被 .toString() 後注入 <webview>，所以必須自給自足（不能引用外部變數）。
 // 讀不到時回傳空字串，不會丟錯。
 async function probeIdentity() {
-  const BAD_NAME = /^(?:Meta|Muse|Hark|Button|Settings|Profile|Account|User|Avatar|Loading|Unknown|Hatch|Home|Chat|New Chat|Log in|Sign up|待登录账号|已登录账号|通用|设置)$/i;
+  const BAD_NAME = /^(?:Meta|Muse|Hark|Button|Settings|Profile|Account|User|Avatar|Loading|Unknown|Hatch|Home|Chat|New Chat|Log in|Sign up|待登录账号|已登录账号|通用|设置|闲置|閒置|正在处理|正在處理|处理中|處理中|在线|在線|离线|離線)$/i;
   const BAD_MAIL = /^(support|privacy|help|legal|press|noreply|no-reply|info|security|contact|abuse|feedback|sales|terms|hello|team|admin|postmaster|notifications)@/i;
   let name = '', email = '';
   try {

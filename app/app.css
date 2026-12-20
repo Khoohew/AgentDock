@@ -11,7 +11,7 @@ body { display: flex; background: var(--bg); color: var(--fg); font: 13px/1.4 sy
 #ver { font-size: 12px; font-weight: 600; color: var(--mut); }
 .brand button { margin-left: auto; align-self: center; }
 .brand .title { font-weight: 800; font-size: 17px; }
-.brand button { font-size: 12px; padding: 3px 10px; }
+.brand button { font-size: 15px; font-weight: 600; padding: 10px 22px; border-radius: 10px; }
 #list { flex: 1; overflow: auto; display: flex; flex-direction: column; gap: 2px; }
 .item { display: flex; align-items: center; gap: 12px; padding: 10px; border-radius: 10px; cursor: pointer; }
 .item:hover { background: var(--hover); }

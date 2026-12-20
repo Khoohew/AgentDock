@@ -1,4 +1,4 @@
-const VERSION = '1.9.5';
+const VERSION = '1.9.6';
 if (!window.api) {
   // 沒有 preload：不是在本程式的視窗裡執行，或 preload 沒載入成功。把現場資訊直接顯示出來。
   document.body.style.cssText = 'display:block;padding:30px;font:14px/1.7 system-ui,"Microsoft JhengHei",sans-serif';
@@ -131,6 +131,7 @@ async function probe(a) {
     if (!r.avatar && r.avatarSrc && api.avatar) { try { r.avatar = await api.avatar(partOf(a), r.avatarSrc); } catch {} }
     delete r.avatarSrc;
     if (!r.name && !r.email && !r.avatar) return false;
+    if (a.profile && a.profile.avatarManual) delete r.avatar;
     a.profile = { ...(a.profile || {}), ...Object.fromEntries(Object.entries(r).filter(([, v]) => v)) };
     if (a.nameAuto && (a.profile.name || a.profile.email)) a.name = a.profile.name || a.profile.email;
     renderList(); persist();
@@ -261,6 +262,13 @@ $('#form').onsubmit = (e) => {
   if (!raw) return toast('請填寫網址', true);
   const url = fixUrl(raw); const proxy = $('#fProxy').value.trim();
   busy = true; setTimeout(() => (busy = false), 800);
+  const avatarFile = $('#fAvatar').files && $('#fAvatar').files[0];
+  const applyAvatar = (a) => {
+    if (!avatarFile) return;
+    const rd = new FileReader();
+    rd.onload = () => { a.profile = { ...(a.profile || {}), avatar: rd.result, avatarManual: true }; renderList(); persist(); toast('頭像已手動設定'); };
+    rd.readAsDataURL(avatarFile);
+  };
 
   // 先同步更新列表、儲存、關掉視窗，之後的事情都在背景做
   if (editing) {
@@ -269,6 +277,7 @@ $('#form').onsubmit = (e) => {
     if (!typed) { a.nameAuto = true; a.name = (a.profile && (a.profile.name || a.profile.email)) || a.name; }
     else if (typed !== a.name) { a.nameAuto = false; a.name = typed; }
     Object.assign(a, { url, proxy });
+    applyAvatar(a);
     renderList(); persist(); dlg.close();
     (async () => {
       if (proxyChanged) { await api.prepare(partOf(a), proxy); try { views.get(a.id)?.reload(); } catch {} }
@@ -278,6 +287,7 @@ $('#form').onsubmit = (e) => {
     const isMuse = kindOf({ url });
     const a = { id: uid(), name: typed || (isMuse ? 'Muse' : hostOf(url)), nameAuto: !typed && !!isMuse, url, proxy };
     state.accounts.push(a);
+    applyAvatar(a);
     dlg.close();
     select(a.id).catch((err) => toast('開啟頁面失敗：' + err.message, true));
     toast(`已新增「${a.name}」。登入後會自動帶出帳號名稱與頭像`);
