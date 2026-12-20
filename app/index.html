@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; frame-src https: http:;">
+<title>AgentDock</title>
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+  <aside id="side">
+    <div class="head">
+      <div class="byline">By 邱少華 &amp; Claude</div>
+      <div class="brand">
+        <span class="title">AgentDock</span>
+        <button id="qrefresh" title="查詢所有帳號的額度（只有按下才會查詢）">額度</button>
+      </div>
+    </div>
+    <div id="list"></div>
+    <button id="add" class="add">＋ 新增帳號</button>
+  </aside>
+
+  <main>
+    <div id="bar">
+      <button id="back" title="上一頁">←</button>
+      <button id="fwd" title="下一頁">→</button>
+      <button id="reload" title="重新整理">⟳</button>
+      <input id="url" spellcheck="false" placeholder="網址">
+      <button id="ext" title="用系統瀏覽器開啟">↗</button>
+      <button id="dev" title="開發者工具">🛠</button>
+      <button id="edit" title="帳號設定">⚙</button>
+    </div>
+    <div id="stage">
+      <div id="empty">點左下角「新增帳號」開始。每個帳號都是獨立容器，可以同時保持登入。</div>
+    </div>
+  </main>
+
+  <dialog id="dlg">
+    <form id="form">
+      <h3 id="dlgTitle">新增帳號</h3>
+      <label>站點<select id="preset"></select></label>
+      <label>備註名（留空＝自動使用 Muse 帳號名稱）<input id="fName" placeholder="例如：工作號 / 小號 1"></label>
+      <label>網址<input id="fUrl" placeholder="https://..."></label>
+      <label>代理伺服器（選填）<input id="fProxy" placeholder="http://127.0.0.1:7890"></label>
+      <div class="btns">
+        <button type="button" id="del" class="danger">刪除帳號</button>
+        <span class="sp"></span>
+        <button type="button" id="cancel">取消</button>
+        <button type="submit" class="primary">儲存</button>
+      </div>
+    </form>
+  </dialog>
+  <div id="toast" hidden></div>
+  <script src="probe.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>

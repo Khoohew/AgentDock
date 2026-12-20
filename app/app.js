@@ -1,0 +1,271 @@
+const VERSION = '1.6';
+if (!window.api) {
+  // 沒有 preload：不是在本程式的視窗裡執行，或 preload 沒載入成功。把現場資訊直接顯示出來。
+  document.body.style.cssText = 'display:block;padding:30px;font:14px/1.7 system-ui,"Microsoft JhengHei",sans-serif';
+  document.body.textContent = '';
+  const box = document.createElement('div');
+  box.style.cssText = 'max-width:760px;margin:0 auto;white-space:pre-wrap;word-break:break-all';
+  box.textContent = ['AgentDock v' + VERSION + ' —— 介面沒有取得 preload（window.api 不存在）', '',
+    '請用 start.bat 或 npm start 開啟，不要直接雙擊 index.html。', '',
+    '請把下面兩行回報給開發者：', '頁面位址：' + location.href, '執行環境：' + navigator.userAgent].join('\n');
+  document.body.append(box);
+  throw new Error('window.api 不存在');
+}
+
+const $ = (s) => document.querySelector(s);
+const PRESETS = [
+  { n: 'Muse', u: 'https://muse.ai' },
+  { n: '自訂', u: '' },
+];
+const COLORS = ['#2563eb', '#db2777', '#059669', '#d97706', '#7c3aed', '#0891b2', '#dc2626', '#4b5563'];
+let state = { accounts: [], active: null };
+const views = new Map();
+const busyQuota = new Set();
+const probeTries = new Map();
+let editing = null;
+let busy = false;
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const uid = () => (Math.random().toString(36).slice(2, 10) + '0000').slice(0, 8);
+const persist = () => api.save(state).catch((e) => toast('儲存失敗：' + e.message, true));
+const partOf = (a) => 'persist:acct-' + a.id;
+const hostOf = (u) => { try { return new URL(u).hostname; } catch { return u; } };
+const colorOf = (id) => COLORS[[...id].reduce((s, c) => s + c.charCodeAt(0), 0) % COLORS.length];
+const cur = () => views.get(state.active);
+const fixUrl = (u) => (/^https?:\/\//i.test(u) ? u : 'https://' + u);
+const hhmm = (t) => { const d = new Date(t); return String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0'); };
+const kindOf = (a) => { const h = hostOf(a.url).toLowerCase(); return h === 'muse.ai' || h.endsWith('.muse.ai') ? 'muse' : null; };
+
+/* ---------- 提示／錯誤顯示（不再悄悄失敗） ---------- */
+let toastTimer;
+function toast(msg, err) {
+  const t = $('#toast'); t.textContent = msg; t.className = err ? 'err' : ''; t.hidden = false;
+  clearTimeout(toastTimer); toastTimer = setTimeout(() => (t.hidden = true), err ? 9000 : 2500);
+}
+window.addEventListener('error', (e) => toast('發生錯誤：' + e.message, true));
+window.addEventListener('unhandledrejection', (e) => toast('發生錯誤：' + (e.reason && e.reason.message ? e.reason.message : e.reason), true));
+
+/* ---------- 左側帳號列表 ---------- */
+function quotaLine(box, d) {
+  const row = document.createElement('div'); row.className = 'row';
+  const lb = document.createElement('span'); lb.className = 'lb'; lb.textContent = d.label;
+  const vl = document.createElement('span'); vl.className = 'vl';
+  vl.textContent = d.used != null ? `剩餘 ${100 - d.used}%` : d.value;
+  row.append(lb, vl); box.append(row);
+  if (d.used != null) {
+    const bar = document.createElement('div'); bar.className = 'bar';
+    const i = document.createElement('i'); const rem = 100 - d.used;
+    i.style.width = rem + '%'; if (rem <= 10) i.className = 'low'; else if (rem <= 30) i.className = 'mid';
+    bar.append(i); box.append(bar);
+  }
+  if (d.sub) { const rs = document.createElement('div'); rs.className = 'rs'; rs.textContent = d.sub; box.append(rs); }
+}
+
+function quotaEl(a) {
+  if (!kindOf(a)) return null;
+  const box = document.createElement('div'); box.className = 'q';
+  if (busyQuota.has(a.id)) { box.classList.add('err'); box.textContent = '查詢中…'; return box; }
+  const r = a.quota;
+  if (!r) { box.classList.add('err'); box.textContent = '按上方「額度」查詢'; return box; }
+  if (!r.ok) { box.classList.add('err'); box.textContent = (r.needsAuth ? '尚未登入，登入後再按「額度」' : r.error) + (r.at ? `（${hhmm(r.at)}）` : ''); return box; }
+  quotaLine(box, r.plan);
+  if (r.extra) quotaLine(box, r.extra);
+  if (r.at) { const at = document.createElement('div'); at.className = 'at'; at.textContent = `更新於 ${hhmm(r.at)}`; box.append(at); }
+  return box;
+}
+
+function renderList() {
+  const box = $('#list');
+  box.replaceChildren();
+  for (const a of state.accounts) {
+    const it = document.createElement('div');
+    it.className = 'item' + (a.id === state.active ? ' active' : '');
+    const p = a.profile || {};
+    let av;
+    if (p.avatar) { av = document.createElement('img'); av.src = p.avatar; av.alt = ''; }
+    else { av = document.createElement('div'); av.style.background = colorOf(a.id); av.textContent = (a.name || '?').trim().slice(0, 1).toUpperCase(); }
+    av.classList.add('av');
+    const info = document.createElement('div'); info.className = 'info';
+    const nm = document.createElement('div'); nm.className = 'nm'; nm.textContent = a.name;
+    const sub = document.createElement('div'); sub.className = 'sub'; sub.textContent = (p.email || hostOf(a.url)) + (a.proxy ? ' · 代理' : '');
+    info.append(nm, sub);
+    const q = quotaEl(a); if (q) info.append(q);
+    it.append(av, info);
+    it.onclick = () => select(a.id).catch((e) => toast('切換失敗：' + e.message, true));
+    box.append(it);
+  }
+}
+
+/* ---------- 自動讀取 Muse 帳號名稱與頭像 ---------- */
+async function probe(a) {
+  const w = views.get(a.id);
+  if (!w || kindOf(a) !== 'muse') return false;
+  let host = ''; try { host = new URL(w.getURL()).hostname; } catch {}
+  if (!/(^|\.)muse\.ai$/i.test(host)) return false;
+  try {
+    const r = JSON.parse(await w.executeJavaScript('(' + probeIdentity.toString() + ')()'));
+    if (!r.name && !r.email && !r.avatar) return false;
+    a.profile = { ...(a.profile || {}), ...Object.fromEntries(Object.entries(r).filter(([, v]) => v)) };
+    if (a.nameAuto && (a.profile.name || a.profile.email)) a.name = a.profile.name || a.profile.email;
+    renderList(); persist();
+    return true;
+  } catch { return false; }
+}
+
+function scheduleProbe(a) {
+  if (kindOf(a) !== 'muse') return;
+  if (a.profile && a.profile.avatar && a.profile.name) return;
+  const n = probeTries.get(a.id) || 0;
+  if (n >= 6) return;
+  probeTries.set(a.id, n + 1);
+  setTimeout(async () => { if (!(await probe(a))) scheduleProbe(a); }, 3500);
+}
+
+/* ---------- 額度：只有按下「額度」才會查詢 ---------- */
+async function queryQuota() {
+  const list = state.accounts.filter((a) => kindOf(a));
+  if (!list.length) return toast('目前沒有可查詢額度的帳號（目前支援 Muse）', true);
+  list.forEach((a) => busyQuota.add(a.id));
+  renderList(); toast('正在查詢額度…');
+  await Promise.all(list.map(async (a) => {
+    try { a.quota = { ...(await api.quota(partOf(a), 'muse', a.proxy || '')), at: Date.now() }; }
+    catch (e) { a.quota = { ok: false, error: '讀取失敗：' + (e && e.message ? e.message : e), at: Date.now() }; }
+    busyQuota.delete(a.id);
+    renderList();
+    await probe(a); // 順便更新帳號名稱與頭像
+  }));
+  persist(); renderList();
+  const okN = list.filter((a) => a.quota && a.quota.ok).length;
+  toast(`額度已更新：${okN}/${list.length} 個帳號成功`, okN < list.length);
+}
+
+/* ---------- 帳號頁面 ---------- */
+async function ensureView(a) {
+  if (views.has(a.id)) return views.get(a.id);
+  // 初始化該帳號的容器；最多等 4 秒，絕不讓介面卡住
+  await Promise.race([api.prepare(partOf(a), a.proxy || '').catch(() => {}), sleep(4000)]);
+  if (views.has(a.id)) return views.get(a.id);
+  const w = document.createElement('webview');
+  w.setAttribute('partition', partOf(a));
+  w.setAttribute('allowpopups', '');
+  w.setAttribute('src', a.url);
+  const sync = (e) => { if (a.id === state.active && e.url) $('#url').value = e.url; };
+  w.addEventListener('did-navigate', sync);
+  w.addEventListener('did-navigate-in-page', sync);
+  w.addEventListener('did-finish-load', () => scheduleProbe(a));
+  w.addEventListener('did-fail-load', (e) => {
+    if (e.errorCode === -3 || !e.isMainFrame) return; // -3 = 使用者取消
+    toast(`頁面載入失敗：${e.errorDescription}（${e.errorCode}）。若需要代理，請在 ⚙ 裡填代理伺服器`, true);
+  });
+  $('#stage').append(w);
+  views.set(a.id, w);
+  return w;
+}
+
+async function select(id) {
+  const a = state.accounts.find((x) => x.id === id);
+  if (!a) return;
+  state.active = id;
+  $('#empty').style.display = 'none';
+  renderList(); persist();
+  await ensureView(a);
+  for (const [k, w] of views) w.classList.toggle('hidden', k !== state.active);
+  try { $('#url').value = cur().getURL() || a.url; } catch { $('#url').value = a.url; }
+}
+
+/* ---------- 工具列 ---------- */
+const act = (fn) => () => { const w = cur(); if (w) try { fn(w); } catch (e) { toast(e.message, true); } };
+$('#back').onclick = act((w) => w.canGoBack() && w.goBack());
+$('#fwd').onclick = act((w) => w.canGoForward() && w.goForward());
+$('#reload').onclick = act((w) => w.reload());
+$('#ext').onclick = act((w) => api.openExternal(w.getURL()));
+$('#url').addEventListener('keydown', (e) => {
+  if (e.key !== 'Enter') return;
+  const w = cur(); const v = e.target.value.trim();
+  if (w && v) w.loadURL(fixUrl(v));
+});
+document.title = 'AgentDock v' + VERSION;
+$('#qrefresh').onclick = queryQuota;
+$('#dev').onclick = act((w) => w.openDevTools());
+$('#edit').onclick = () => { const a = state.accounts.find((x) => x.id === state.active); if (a) openDlg(a); };
+
+/* ---------- 新增／編輯 ---------- */
+const dlg = $('#dlg');
+PRESETS.forEach((p, i) => { const o = document.createElement('option'); o.value = i; o.textContent = p.n; $('#preset').append(o); });
+$('#preset').onchange = () => {
+  const p = PRESETS[+$('#preset').value];
+  if (p.u) $('#fUrl').value = p.u;
+};
+
+function openDlg(a) {
+  editing = a;
+  $('#dlgTitle').textContent = a ? '帳號設定' : '新增帳號';
+  $('#fName').value = a ? (a.nameAuto ? '' : a.name) : '';
+  $('#fName').placeholder = a && a.nameAuto ? `目前自動使用：${a.name}` : '留空＝自動使用 Muse 帳號名稱';
+  $('#fUrl').value = a ? a.url : PRESETS[0].u;
+  $('#fProxy').value = a ? a.proxy || '' : '';
+  $('#preset').value = '0';
+  $('#preset').parentElement.hidden = !!a;
+  $('#del').hidden = !a;
+  if (!dlg.open) dlg.showModal();
+}
+$('#add').onclick = () => openDlg(null);
+$('#cancel').onclick = () => dlg.close();
+
+$('#form').onsubmit = (e) => {
+  e.preventDefault();
+  if (busy) return; // 防止連點產生重複帳號
+  const typed = $('#fName').value.trim();
+  const raw = $('#fUrl').value.trim();
+  if (!raw) return toast('請填寫網址', true);
+  const url = fixUrl(raw); const proxy = $('#fProxy').value.trim();
+  busy = true; setTimeout(() => (busy = false), 800);
+
+  // 先同步更新列表、儲存、關掉視窗，之後的事情都在背景做
+  if (editing) {
+    const a = editing;
+    const proxyChanged = (a.proxy || '') !== proxy, urlChanged = a.url !== url;
+    if (!typed) { a.nameAuto = true; a.name = (a.profile && (a.profile.name || a.profile.email)) || a.name; }
+    else if (typed !== a.name) { a.nameAuto = false; a.name = typed; }
+    Object.assign(a, { url, proxy });
+    renderList(); persist(); dlg.close();
+    (async () => {
+      if (proxyChanged) { await api.prepare(partOf(a), proxy); try { views.get(a.id)?.reload(); } catch {} }
+      if (urlChanged) { try { views.get(a.id)?.loadURL(url); } catch {} }
+    })().catch((err) => toast('設定失敗：' + err.message, true));
+  } else {
+    const isMuse = kindOf({ url });
+    const a = { id: uid(), name: typed || (isMuse ? 'Muse' : hostOf(url)), nameAuto: !typed && !!isMuse, url, proxy };
+    state.accounts.push(a);
+    dlg.close();
+    select(a.id).catch((err) => toast('開啟頁面失敗：' + err.message, true));
+    toast(`已新增「${a.name}」。登入後會自動帶出帳號名稱與頭像`);
+  }
+};
+
+$('#del').onclick = async () => {
+  const a = editing; if (!a) return;
+  if (!confirm(`刪除「${a.name}」？該帳號在本程式裡的登入狀態會被清除（不會登出網站上的帳號）。`)) return;
+  dlg.close();
+  views.get(a.id)?.remove(); views.delete(a.id);
+  state.accounts = state.accounts.filter((x) => x.id !== a.id);
+  if (state.active === a.id) {
+    state.active = null;
+    if (state.accounts[0]) select(state.accounts[0].id);
+    else { $('#empty').style.display = 'grid'; $('#url').value = ''; }
+  }
+  renderList(); persist();
+  api.wipe(partOf(a)).catch(() => {});
+};
+
+/* ---------- 啟動 ---------- */
+(async () => {
+  state = await api.load();
+  if (!Array.isArray(state.accounts)) state = { accounts: [], active: null };
+  // 舊版資料：名稱仍是預設的 Muse 者，視為「自動名稱」
+  for (const a of state.accounts) if (a.nameAuto === undefined) a.nameAuto = a.name === 'Muse';
+  renderList();
+  const first = state.accounts.find((a) => a.id === state.active) || state.accounts[0];
+  if (first) select(first.id).catch((e) => toast('開啟頁面失敗：' + e.message, true));
+  // 注意：啟動時不會自動查詢額度，要按左上角「額度」才會查詢
+})();
