@@ -1,4 +1,4 @@
-const VERSION = '1.9.2';
+const VERSION = '1.9.3';
 if (!window.api) {
   // 沒有 preload：不是在本程式的視窗裡執行，或 preload 沒載入成功。把現場資訊直接顯示出來。
   document.body.style.cssText = 'display:block;padding:30px;font:14px/1.7 system-ui,"Microsoft JhengHei",sans-serif';
@@ -90,8 +90,10 @@ function renderList() {
     const nm = document.createElement('div'); nm.className = 'nm'; nm.textContent = a.name;
     const sub = document.createElement('div'); sub.className = 'sub'; sub.textContent = (p.email || hostOf(a.url)) + (a.proxy ? ' · 代理' : '');
     info.append(nm, sub);
-    const q = quotaEl(a); if (q) info.append(q);
-    it.append(av, info);
+    const left = document.createElement('div'); left.className = 'left';
+    left.append(av, info);
+    it.append(left);
+    const q = quotaEl(a); if (q) it.append(q);
     it.onclick = () => select(a.id).catch((e) => toast('切換失敗：' + e.message, true));
     // 拖曳排序
     it.draggable = true;

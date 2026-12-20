@@ -105,7 +105,19 @@ async function museFetch(defaultId) {
       return JSON.stringify(out);
     }
   } catch (e) {}
-  const paths = [...new Set([location.pathname || '/', '/'])];
+  // 2) 訂閱頁 server-render 帶 usage：抓 RSC 與 HTML 兩種
+  for (const u of ['/subscriptions', '/settings/subscription', '/settings']) {
+    try {
+      const r = await fetch(u, { credentials: 'include', headers: { accept: 'text/x-component', RSC: '1' } });
+      const t = await r.text();
+      if (/percentUsed|percent_used|usageRowLabel|topupBalance/.test(t)) {
+        out.status = r.status; out.text = t.slice(0, 200000); out.diag = 'page:' + u;
+        return JSON.stringify(out);
+      }
+      out.diag2 = u + ':' + r.status + ':' + t.length;
+    } catch (e) {}
+  }
+  const paths = [...new Set([location.pathname || '/', '/subscriptions', '/'])];
   const act = async (id) => {
     let last = { status: 0, text: '' };
     for (const path of paths) {
