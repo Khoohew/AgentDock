@@ -78,7 +78,7 @@ async function probeIdentity() {
       avatarSrc = img.currentSrc || img.src || '';
       const blob = await (await fetch(img.currentSrc || img.src, { credentials: 'include' })).blob();
       const bmp = await createImageBitmap(blob);
-      const size = 64, c = document.createElement('canvas');
+      const size = 256, c = document.createElement('canvas');
       c.width = c.height = size;
       const s = Math.min(bmp.width, bmp.height);
       c.getContext('2d').drawImage(bmp, (bmp.width - s) / 2, (bmp.height - s) / 2, s, s, 0, 0, size, size);
@@ -148,6 +148,27 @@ async function museFetch(defaultId) {
             for (const h of win.matchAll(/["']([0-9a-f]{40})["']/g)) cands.push([h[1], m[1]]);
           }
         } catch (e) {}
+      }
+      // 設定 chunk 是懶載入的，不在頁面 script 裡：從已掃 JS 裡找它引用的 chunk 再掃一層
+      if (!cands.some((c) => /fetchSubscriptionAction/.test(c[1]))) {
+        const extra = new Set();
+        for (const u of [...urls].filter((x) => /_next\/static/.test(x)).slice(0, 120)) {
+          try {
+            const js = await (await fetch(u)).text();
+            for (const m of js.matchAll(/["']([^"']*_next\/static\/(?:immutable\/)?chunks\/[^"']+\.js)["']/g)) extra.add(new URL(m[1], location.origin).href);
+            for (const m of js.matchAll(/["'](static\/(?:immutable\/)?chunks\/[^"']+\.js)["']/g)) extra.add(location.origin + '/_next/' + m[1]);
+          } catch (e) {}
+          if (extra.size > 60) break;
+        }
+        for (const u of [...extra].slice(0, 60)) {
+          try {
+            const js = await (await fetch(u)).text();
+            let m;
+            const re1 = /createServerReference\)?\s*\(\s*["']([0-9a-f]{32,64})["']([\s\S]{0,300}?)[,"']([A-Za-z_$][\w$]{2,60})["']\s*\)/g;
+            while ((m = re1.exec(js))) cands.push([m[1], m[3]]);
+          } catch (e) {}
+        }
+        out.diag2 = 'lazy:' + extra.size;
       }
       const uniq = [...new Map(cands.map((c) => [c[0], c])).values()];
       out.diag = 'actions:' + uniq.length;
