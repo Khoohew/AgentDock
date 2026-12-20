@@ -68,3 +68,23 @@ label input, label select { display: block; width: 100%; margin-top: 3px; color:
 .left .info { align-items: center; width: 100%; }
 .left .nm, .left .sub { max-width: 84px; }
 .item .q { flex: 1; min-width: 0; margin-top: 0; }
+
+/* V1.9.9 美感優化 */
+#side { padding: 14px 10px; }
+.brand .title { font-size: 19px; letter-spacing: .2px; }
+.byline { font-size: 11px; margin-top: 2px; }
+#list { gap: 6px; margin-top: 4px; }
+.item { border-radius: 14px; padding: 12px; transition: background .15s ease; }
+.item.active { box-shadow: 0 6px 18px rgba(37,99,235,.35); }
+.av { box-shadow: 0 2px 8px rgba(0,0,0,.25); }
+.nm { font-size: 14px; margin-top: 2px; }
+.sub { font-size: 11px; opacity: .75; }
+.q { font-size: 12px; }
+.q .lb { font-size: 12px; }
+.q .vl { font-size: 13px; font-variant-numeric: tabular-nums; }
+.q .bar { height: 6px; border-radius: 3px; margin: 4px 0 3px; }
+.q .bar i { border-radius: 3px; transition: width .4s ease; }
+.q .rs { font-size: 11px; }
+.q .rs + .row { margin-top: 8px; }
+.q .at { margin-top: 6px; font-size: 10px; }
+button.add { padding: 9px; border-radius: 10px; }
