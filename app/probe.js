@@ -88,154 +88,49 @@ async function probeIdentity() {
   return JSON.stringify({ name, email, avatar, avatarSrc });
 }
 
-// 在已登入的 Muse 頁面內發出額度請求（同源 fetch，和瀏覽器自己發的一樣，不會被網站擋 403）。
-// 同樣會被 .toString() 注入，必須自給自足。
+// 在已登入的 Muse 頁面內發出額度請求（同源 fetch，和瀏覽器自己發的一樣）。
+// 會被 .toString() 注入，必須自給自足。
+// 做法照成品 CodexBar 的 museai.js：POST server action fetchSubscriptionAction，
+// id 每次部署都變，失效時從首頁 chunk 的 settings 懶載入模組裡重新發現。
 async function museFetch(defaultId) {
   const out = { checkStatus: 0, checkText: '', status: 0, text: '', id: '', diag: '', diag2: '' };
   try {
     const c = await fetch('/api/auth/check', { method: 'POST', credentials: 'include', headers: { accept: '*/*', 'content-type': 'application/json' }, body: '{}' });
     out.checkStatus = c.status; out.checkText = (await c.text()).slice(0, 4000);
   } catch (e) { out.checkText = 'ERR ' + e; }
-  // 1) 頁面 flight 資料裡可能已帶 usage，直接用，免打 server action
-  try {
-    const nf = Array.isArray(self.__next_f) ? self.__next_f : [];
-    const joined = nf.map((e) => Array.isArray(e) && typeof e[1] === 'string' ? e[1] : '').join('\n');
-    if (/percentUsed|percent_used|usageRowLabel|topupBalance/.test(joined)) {
-      out.status = 200; out.text = joined.slice(0, 200000); out.diag = 'flight';
-      return JSON.stringify(out);
-    }
-  } catch (e) {}
-  // 2) 訂閱頁 server-render 帶 usage：抓 RSC 與 HTML 兩種
-  for (const u of ['/subscriptions', '/settings/subscription', '/settings']) {
-    try {
-      const r = await fetch(u, { credentials: 'include', headers: { accept: 'text/x-component', RSC: '1' } });
-      const t = await r.text();
-      if (/percentUsed|percent_used|usageRowLabel|topupBalance/.test(t)) {
-        out.status = r.status; out.text = t.slice(0, 200000); out.diag = 'page:' + u;
-        return JSON.stringify(out);
-      }
-      out.diag2 = u + ':' + r.status + ':' + t.length;
-    } catch (e) {}
-  }
-  // 3) 攔截頁面自己發的訂閱請求：裝 fetch 鉤子，點開設定讓頁面自己查，截回應
-  try {
-    if (!window.__adHook) {
-      window.__adHook = true; window.__adCap = '';
-      const of = window.fetch;
-      window.fetch = async function (...args) {
-        const r = await of.apply(this, args);
-        try {
-          const h = (args[1] && args[1].headers) || {};
-          const na = h['next-action'] || h['Next-Action'] || (h.get && h.get('next-action'));
-          if (na) { const t = await r.clone().text(); if (/percentUsed|topupBalance|usageRowLabel/.test(t)) window.__adCap = t; }
-        } catch (e) {}
-        return r;
-      };
-    }
-    window.__adCap = '';
-    const btns = [...document.querySelectorAll('button,[role="button"],a')];
-    const t = btns.find((b) => /settings|設定|設置/i.test((b.getAttribute('aria-label') || '') + ' ' + (b.textContent || '')))
-      || document.querySelector('[data-hatch-avatar-host], [class*="avatar" i]');
-    if (t) {
-      t.click();
-      for (let i = 0; i < 12 && !window.__adCap; i++) await new Promise((r) => setTimeout(r, 500));
-      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
-    }
-    if (window.__adCap) {
-      out.status = 200; out.text = window.__adCap.slice(0, 200000); out.diag = 'intercept';
-      return JSON.stringify(out);
-    }
-    out.diag2 = 'intercept:miss';
-  } catch (e) { out.diag2 = 'intercept:err'; }
-  const paths = [...new Set([location.pathname || '/', '/subscriptions', '/'])];
   const act = async (id) => {
-    let last = { status: 0, text: '' };
-    for (const path of paths) {
-      const r = await fetch(path, { method: 'POST', credentials: 'include', headers: { accept: 'text/x-component', 'content-type': 'text/plain;charset=UTF-8', 'next-action': id }, body: '[{"includeAgreement":true}]' });
-      last = { status: r.status, text: await r.text() };
-      if (last.status !== 404 && last.status !== 409) break;
-    }
-    return last;
+    const r = await fetch('/', { method: 'POST', credentials: 'include', headers: { accept: 'text/x-component', 'content-type': 'text/plain;charset=UTF-8', 'next-action': id }, body: '[{"includeAgreement":true}]' });
+    return { status: r.status, text: await r.text() };
   };
-  const good = (r) => r.status >= 200 && r.status < 300 && /percentUsed|percent_used|usageRowLabel|topupBalance|"usage"/.test(r.text);
+  const good = (r) => r.status >= 200 && r.status < 300 && /percentUsed|topupBalance|usageRowLabel/.test(r.text);
   try {
     let id = defaultId, r = await act(id);
     if (!good(r)) {
-      const urls = new Set([...document.querySelectorAll('script[src]')].map((x) => x.src));
-      for (const e of performance.getEntriesByType('resource')) if (/_next\/static.*\.js/.test(e.name)) urls.add(e.name);
-      const cands = [];
-      for (const u of [...urls].filter((x) => /_next\/static/.test(x)).slice(0, 120)) {
-        try {
-          const js = await (await fetch(u)).text();
-          // 寬鬆版：createServerReference("id", ... "name") 各種壓縮寫法
-          let m;
-          const re1 = /createServerReference\)?\s*\(\s*["']([0-9a-f]{32,64})["']([\s\S]{0,300}?)[,"']([A-Za-z_$][\w$]{2,60})["']\s*\)/g;
-          while ((m = re1.exec(js))) cands.push([m[1], m[3]]);
-          // 名稱在 id 附近：fetchSubscriptionAction 等關鍵字前後找 40 位 hex
-          const re2 = /(fetchSubscription\w*|SubscriptionAction|getSubscription\w*|fetchUsage\w*|getUsage\w*)/g;
-          while ((m = re2.exec(js))) {
-            const win = js.slice(Math.max(0, m.index - 400), m.index + 400);
-            for (const h of win.matchAll(/["']([0-9a-f]{40})["']/g)) cands.push([h[1], m[1]]);
+      const chunkPaths = (text) => [...new Set((text.match(/static\/(?:immutable\/)?chunks\/[\w~.-]+\.js/g) || []).map((x) => '/_next/' + x))];
+      const fetchChunks = (paths) => Promise.all(paths.map((path) => fetch(path).then((x) => x.status === 200 ? x.text() : '').catch(() => '')));
+      const page = await (await fetch('/', { credentials: 'include', headers: { accept: 'text/html' } })).text();
+      const paths = chunkPaths(page).slice(0, 96);
+      let text = '', found = '';
+      for (let i = 0; i < paths.length && !found; i += 8) {
+        text += '\n' + (await fetchChunks(paths.slice(i, i + 8))).join('\n');
+        const mod = /\.A\((\d+)\)\.then\(\(\{[^}]*Settings/.exec(text)?.[1];
+        const loader = mod && new RegExp('[,{\\[]' + mod + ',\\w+=>\\{\\w+\\.v\\(\\w+=>Promise\\.all\\(\\[([^\\]]*)').exec(text);
+        if (!loader) continue;
+        const settingsPaths = chunkPaths(loader[1]).slice(0, 32);
+        out.diag = 'loader:' + settingsPaths.length;
+        for (let j = 0; j < settingsPaths.length && !found; j += 8) {
+          for (const body of await fetchChunks(settingsPaths.slice(j, j + 8))) {
+            const m = /"([0-9a-f]{40,})",[^"]{0,200}"fetchSubscriptionAction"/.exec(body);
+            if (m) { found = m[1]; break; }
           }
-        } catch (e) {}
-      }
-      // 設定 chunk 是懶載入的，不在頁面 script 裡：從已掃 JS 裡找它引用的 chunk 再掃一層
-      if (!cands.some((c) => /fetchSubscriptionAction/.test(c[1]))) {
-        const extra = new Set();
-        for (const u of [...urls].filter((x) => /_next\/static/.test(x)).slice(0, 120)) {
-          try {
-            const js = await (await fetch(u)).text();
-            for (const m of js.matchAll(/["']([^"']*_next\/static\/(?:immutable\/)?chunks\/[^"']+\.js)["']/g)) extra.add(new URL(m[1], location.origin).href);
-            for (const m of js.matchAll(/["'](static\/(?:immutable\/)?chunks\/[^"']+\.js)["']/g)) extra.add(location.origin + '/_next/' + m[1]);
-          } catch (e) {}
-          if (extra.size > 60) break;
         }
-        for (const u of [...extra].slice(0, 60)) {
-          try {
-            const js = await (await fetch(u)).text();
-            let m;
-            const re1 = /createServerReference\)?\s*\(\s*["']([0-9a-f]{32,64})["']([\s\S]{0,300}?)[,"']([A-Za-z_$][\w$]{2,60})["']\s*\)/g;
-            while ((m = re1.exec(js))) cands.push([m[1], m[3]]);
-          } catch (e) {}
-        }
-        out.diag2 = 'lazy:' + extra.size;
+        break;
       }
-      // 點開設定對話框會觸發懶載入 settings chunk，載入後再掃 performance 資源
-      if (!cands.some((c) => /fetchSubscriptionAction/.test(c[1]))) {
-        try {
-          const btns = [...document.querySelectorAll('button,[role="button"],a')];
-          const t = btns.find((b) => /settings|設定|設置/i.test((b.getAttribute('aria-label') || '') + ' ' + (b.textContent || '')))
-            || document.querySelector('[data-hatch-avatar-host], [class*="avatar" i]');
-          if (t) { t.click(); await new Promise((r) => setTimeout(r, 2500)); }
-          const urls2 = new Set();
-          for (const e of performance.getEntriesByType('resource')) if (/_next\/static.*\.js/.test(e.name)) urls2.add(e.name);
-          out.diag2 = (out.diag2 || '') + ' res:' + urls2.size;
-          for (const u of [...urls2].slice(-40)) {
-            try {
-              const js = await (await fetch(u)).text();
-              let m;
-              const re1 = /createServerReference\)?\s*\(\s*["']([0-9a-f]{32,64})["']([\s\S]{0,300}?)[,"']([A-Za-z_$][\w$]{2,60})["']\s*\)/g;
-              while ((m = re1.exec(js))) cands.push([m[1], m[3]]);
-              if (/fetchSubscriptionAction/.test(js)) {
-                const i = js.indexOf('fetchSubscriptionAction');
-                const win = js.slice(Math.max(0, i - 500), i + 100);
-                for (const h of win.matchAll(/["']([0-9a-f]{40})["']/g)) cands.push([h[1], 'fetchSubscriptionAction']);
-              }
-            } catch (e) {}
-          }
-          document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
-        } catch (e) {}
-      }
-      const uniq = [...new Map(cands.map((c) => [c[0], c])).values()];
-      out.diag = 'actions:' + uniq.length;
-      const pref = uniq.filter((c) => /subscri|usage|quota|credit|billing|plan/i.test(c[1]));
-      out.diag += ' match:' + pref.map((c) => c[1]).join('/').slice(0, 120);
-      const seen = new Set([id]);
-      for (const c of pref) {
-        if (seen.has(c[0])) continue; seen.add(c[0]);
-        const r2 = await act(c[0]);
-        if (good(r2)) { r = r2; id = c[0]; break; }
-        if (!out.diag2) out.diag2 = c[1] + ':' + r2.status;
+      if (!found) out.diag = (out.diag || '') + ' nofound paths:' + paths.length;
+      if (found && found !== id) {
+        const r2 = await act(found);
+        if (good(r2)) { r = r2; id = found; }
+        else out.diag2 = 'found:' + r2.status;
       }
     }
     out.status = r.status; out.text = r.text.slice(0, 200000); out.id = id; out.head = r.text.slice(0, 120);
