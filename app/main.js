@@ -23,6 +23,7 @@ ipcMain.handle('save', (_e, d) => { fs.writeFileSync(dataFile(), JSON.stringify(
 async function prepare(partition, proxy) {
   if (!PART.test(partition)) return;
   const s = session.fromPartition(partition);
+  try { fs.mkdirSync('H:\\Downloads', { recursive: true }); s.setDownloadPath('H:\\Downloads'); } catch {}
   s.setPermissionRequestHandler((_wc, perm, cb) => cb(ALLOWED_PERMS.has(perm)));
   const ok = typeof proxy === 'string' && /^(https?|socks5?):\/\/\S+$/i.test(proxy.trim());
   // 沒填代理就跟隨系統代理（不要強制直連）
