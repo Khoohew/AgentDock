@@ -1,4 +1,4 @@
-const VERSION = '1.7';
+const VERSION = '1.8';
 if (!window.api) {
   // 沒有 preload：不是在本程式的視窗裡執行，或 preload 沒載入成功。把現場資訊直接顯示出來。
   document.body.style.cssText = 'display:block;padding:30px;font:14px/1.7 system-ui,"Microsoft JhengHei",sans-serif';
@@ -128,8 +128,16 @@ async function queryQuota() {
   list.forEach((a) => busyQuota.add(a.id));
   renderList(); toast('正在查詢額度…');
   await Promise.all(list.map(async (a) => {
-    try { a.quota = { ...(await api.quota(partOf(a), 'muse', a.proxy || '')), at: Date.now() }; }
-    catch (e) { a.quota = { ok: false, error: '讀取失敗：' + (e && e.message ? e.message : e), at: Date.now() }; }
+    try {
+      let r = null;
+      const w = views.get(a.id);
+      let host = ''; try { host = w && new URL(w.getURL()).hostname; } catch {}
+      if (w && /(^|\.)muse\.ai$/i.test(host)) {
+        try { r = await api.quotaParse(await w.executeJavaScript('(' + museFetch.toString() + ')(' + JSON.stringify('40e0249eeae158685b6a8d0c3b203f53dd4f2c7d63') + ')')); } catch {}
+      }
+      if (!r || !r.ok) { const r2 = await api.quota(partOf(a), 'muse', a.proxy || ''); if (r2.ok || !r) r = r2; }
+      a.quota = { ...r, at: Date.now() };
+    } catch (e) { a.quota = { ok: false, error: '讀取失敗：' + (e && e.message ? e.message : e), at: Date.now() }; }
     busyQuota.delete(a.id);
     renderList();
     await probe(a); // 順便更新帳號名稱與頭像

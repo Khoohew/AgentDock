@@ -1,7 +1,7 @@
 const { app, BrowserWindow, ipcMain, session, shell, dialog } = require('electron');
 const fs = require('fs');
 const path = require('path');
-const { fetchQuota } = require('./quota');
+const { fetchQuota, parseInPage } = require('./quota');
 
 // 去掉 UA 裡的 Electron／應用程式名稱，降低被網站判定為「內嵌瀏覽器」的機率
 app.userAgentFallback = app.userAgentFallback
@@ -36,6 +36,8 @@ ipcMain.handle('quota', async (_e, partition, kind, proxy) => {
   await prepare(partition, proxy);
   return fetchQuota(session.fromPartition(partition), kind);
 });
+
+ipcMain.handle('quota-parse', (_e, raw) => parseInPage(raw));
 
 // 刪除帳號時，清掉該容器的全部登入資料
 ipcMain.handle('wipe', async (_e, partition) => {

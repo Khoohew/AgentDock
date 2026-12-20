@@ -26,6 +26,33 @@ async function probeIdentity() {
     }
   } catch (e) {}
   let avatar = '';
+  let domImg = null;
+  try {
+    // 退而求其次：頁面上最大的圓形頭像，名稱取它下方最近的一行文字
+    let best = 0;
+    for (const el of document.querySelectorAll('img')) {
+      const r = el.getBoundingClientRect(), src = el.currentSrc || el.src;
+      if (!src || r.width < 40 || Math.abs(r.width - r.height) > 4 || r.bottom < 0 || r.top > innerHeight) continue;
+      if (/logo|icon|emoji|spinner/i.test(src)) continue;
+      const round = parseFloat(getComputedStyle(el).borderTopLeftRadius) >= r.width / 2 - 2 || /50%/.test(getComputedStyle(el).borderRadius) || !!el.closest('[class*="avatar" i]');
+      if (round && r.width > best) { best = r.width; domImg = el; }
+    }
+    if (domImg && !name) {
+      const ir = domImg.getBoundingClientRect();
+      let cand = null, dist = 1e9;
+      for (const el of document.querySelectorAll('h1,h2,h3,h4,div,span,p')) {
+        if (el.children.length) continue;
+        const t = (el.textContent || '').replace(/\s+/g, ' ').trim();
+        if (t.length < 1 || t.length > 30 || BAD_NAME.test(t) || /@/.test(t)) continue;
+        const r = el.getBoundingClientRect();
+        const dy = r.top - ir.bottom, dx = Math.abs((r.left + r.width / 2) - (ir.left + ir.width / 2));
+        if (dy < -4 || dy > 90 || dx > 120) continue;
+        const d = dy + dx / 4;
+        if (d < dist) { dist = d; cand = t; }
+      }
+      if (cand) name = cand;
+    }
+  } catch (e) {}
   try {
     const sels = [
       '[data-hatch-avatar-host] img', '[data-hatch-avatar-media-static] img', '[class*="hatch-avatar"] img',
@@ -33,8 +60,8 @@ async function probeIdentity() {
       '[class*="avatar" i] img', 'img[alt*="avatar" i]', 'img[src*="avatar" i]',
     ];
     const BAD_SRC = /(?:default[-_]?avatar|placeholder|fallback|anonymous|guest|blank|empty|no[-_]?avatar|spinner|loading)/i;
-    let img = null;
-    for (const sel of sels) {
+    let img = domImg;
+    for (const sel of (domImg ? [] : sels)) {
       for (const el of document.querySelectorAll(sel)) {
         if (!(el instanceof HTMLImageElement)) continue;
         const src = el.currentSrc || el.src;
@@ -57,4 +84,39 @@ async function probeIdentity() {
     }
   } catch (e) {}
   return JSON.stringify({ name, email, avatar });
+}
+
+// 在已登入的 Muse 頁面內發出額度請求（同源 fetch，和瀏覽器自己發的一樣，不會被網站擋 403）。
+// 同樣會被 .toString() 注入，必須自給自足。
+async function museFetch(defaultId) {
+  const out = { checkStatus: 0, checkText: '', status: 0, text: '', id: '' };
+  const hdr = (extra) => Object.assign({ accept: '*/*' }, extra);
+  try {
+    const c = await fetch('/api/auth/check', { method: 'POST', credentials: 'include', headers: hdr({ 'content-type': 'application/json' }), body: '{}' });
+    out.checkStatus = c.status; out.checkText = (await c.text()).slice(0, 4000);
+  } catch (e) { out.checkText = 'ERR ' + e; }
+  const act = async (id) => {
+    const r = await fetch('/', { method: 'POST', credentials: 'include', headers: { accept: 'text/x-component', 'content-type': 'text/plain;charset=UTF-8', 'next-action': id }, body: '[{"includeAgreement":true}]' });
+    return { status: r.status, text: await r.text() };
+  };
+  const good = (r) => r.status >= 200 && r.status < 300 && /usage/.test(r.text);
+  try {
+    let id = defaultId, r = await act(id);
+    if (!good(r)) {
+      const srcs = [...document.querySelectorAll('script[src]')].map((x) => x.src).filter((u) => /_next\/static/.test(u));
+      for (const u of srcs.slice(0, 40)) {
+        try {
+          const js = await (await fetch(u)).text();
+          const pos = js.indexOf('fetchSubscriptionAction');
+          if (pos < 0) continue;
+          const part = js.slice(Math.max(0, pos - 220), pos);
+          const ref = Math.max(0, part.lastIndexOf('createServerReference'));
+          const found = part.slice(ref).split('"').reverse().find((x) => /^[0-9a-fA-F]{32,64}$/.test(x));
+          if (found && found !== id) { id = found; r = await act(id); break; }
+        } catch (e) {}
+      }
+    }
+    out.status = r.status; out.text = r.text.slice(0, 200000); out.id = id;
+  } catch (e) { out.text = 'ERR ' + e; }
+  return JSON.stringify(out);
 }

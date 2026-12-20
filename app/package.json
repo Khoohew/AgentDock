@@ -1,7 +1,7 @@
 {
   "name": "agentdock",
   "productName": "AgentDock",
-  "version": "1.7.0",
+  "version": "1.8.0",
   "description": "AgentDock：每個帳號一個獨立隔離的瀏覽器容器，點選即用，可同時保持登入，並可手動查詢額度",
   "author": "邱少華 & Claude",
   "license": "MIT",

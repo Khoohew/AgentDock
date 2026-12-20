@@ -149,4 +149,13 @@ async function fetchQuota(ses, kind) {
   }
 }
 
-module.exports = { fetchQuota, _test: { parseMuseResponse, actionIdFromScript } };
+// 解析「在頁面內發出的請求」的結果（由 probe.js 的 museFetch 取得）
+function parseInPage(rawJson) {
+  let o; try { o = JSON.parse(rawJson); } catch { return { ok: false, error: '頁面回傳格式錯誤' }; }
+  if (o.checkStatus === 401) return { ok: false, needsAuth: true, error: '未登入，請先在右側登入 Muse' };
+  const res = parseMuseResponse(o.text || '');
+  if (res) { if (o.id) museActionId = o.id; return { ok: true, ...res }; }
+  return { ok: false, error: `讀不到額度（檢查 HTTP ${o.checkStatus}、額度 HTTP ${o.status}）。請確認右側已登入 Muse；仍不行請把這行字回報給開發者` };
+}
+
+module.exports = { parseInPage, fetchQuota, _test: { parseMuseResponse, actionIdFromScript } };

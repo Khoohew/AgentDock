@@ -4,6 +4,7 @@ contextBridge.exposeInMainWorld('api', {
   save: (d) => ipcRenderer.invoke('save', d),
   prepare: (p, proxy) => ipcRenderer.invoke('prepare', p, proxy),
   quota: (p, kind, proxy) => ipcRenderer.invoke('quota', p, kind, proxy),
+  quotaParse: (raw) => ipcRenderer.invoke('quota-parse', raw),
   wipe: (p) => ipcRenderer.invoke('wipe', p),
   openExternal: (u) => ipcRenderer.invoke('open-external', u),
 });
