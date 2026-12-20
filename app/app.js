@@ -1,4 +1,4 @@
-const VERSION = '1.9.12';
+const VERSION = '1.9.13';
 if (!window.api) {
   // 沒有 preload：不是在本程式的視窗裡執行，或 preload 沒載入成功。把現場資訊直接顯示出來。
   document.body.style.cssText = 'display:block;padding:30px;font:14px/1.7 system-ui,"Microsoft JhengHei",sans-serif';
@@ -70,7 +70,6 @@ function quotaEl(a) {
   if (!r.ok) { box.classList.add('err'); box.textContent = (r.needsAuth ? '尚未登入，登入後再按「額度」' : r.error) + (r.at ? `（${hhmm(r.at)}）` : ''); return box; }
   quotaLine(box, r.plan);
   if (r.extra) quotaLine(box, r.extra);
-  if (r.at) { const at = document.createElement('div'); at.className = 'at'; at.textContent = `${hhmm(r.at)}更新`; box.append(at); }
   return box;
 }
 
@@ -170,7 +169,7 @@ async function queryQuota() {
         try { r = await api.quotaParse(await w.executeJavaScript('(' + museFetch.toString() + ')(' + JSON.stringify('40e0249eeae158685b6a8d0c3b203f53dd4f2c7d63') + ')')); } catch {}
       }
       if (!r || !r.ok) { const r2 = await api.quota(partOf(a), 'muse', a.proxy || ''); if (r2.ok || !r) r = r2; }
-      a.quota = { ...r, at: Date.now() };
+      a.quota = { ...r, at: Date.now() }; const qt=$('#qtime'); if(qt) qt.textContent = hhmm(Date.now())+'更新';
     } catch (e) { a.quota = { ok: false, error: '讀取失敗：' + (e && e.message ? e.message : e), at: Date.now() }; }
     busyQuota.delete(a.id);
     renderList();
