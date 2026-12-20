@@ -1,4 +1,4 @@
-const VERSION = '1.9.10';
+const VERSION = '1.9.11';
 if (!window.api) {
   // 沒有 preload：不是在本程式的視窗裡執行，或 preload 沒載入成功。把現場資訊直接顯示出來。
   document.body.style.cssText = 'display:block;padding:30px;font:14px/1.7 system-ui,"Microsoft JhengHei",sans-serif';
@@ -48,7 +48,7 @@ window.addEventListener('unhandledrejection', (e) => toast('發生錯誤：' + (
 /* ---------- 左側帳號列表 ---------- */
 function quotaLine(box, d) {
   const row = document.createElement('div'); row.className = 'row';
-  const lb = document.createElement('span'); lb.className = 'lb'; lb.textContent = d.label;
+  const lb = document.createElement('span'); lb.className = 'lb'; lb.textContent = String(d.label||'').replace('免費方案','免費').replace('額外符元','額外');
   const vl = document.createElement('span'); vl.className = 'vl';
   vl.textContent = d.used != null ? `剩餘 ${100 - d.used}%` : d.value;
   row.append(lb, vl); box.append(row);
@@ -58,7 +58,7 @@ function quotaLine(box, d) {
     i.style.width = rem + '%'; if (rem <= 10) i.className = 'low'; else if (rem <= 30) i.className = 'mid';
     bar.append(i); box.append(bar);
   }
-  if (d.sub) { const rs = document.createElement('div'); rs.className = 'rs'; rs.textContent = d.sub; box.append(rs); }
+  if (d.sub) { const rs = document.createElement('div'); rs.className = 'rs'; rs.textContent = String(d.sub).replace(/每週上限會於\s*/,'').replace(/每週上限將於\s*/,''); box.append(rs); }
 }
 
 function quotaEl(a) {
@@ -70,7 +70,7 @@ function quotaEl(a) {
   if (!r.ok) { box.classList.add('err'); box.textContent = (r.needsAuth ? '尚未登入，登入後再按「額度」' : r.error) + (r.at ? `（${hhmm(r.at)}）` : ''); return box; }
   quotaLine(box, r.plan);
   if (r.extra) quotaLine(box, r.extra);
-  if (r.at) { const at = document.createElement('div'); at.className = 'at'; at.textContent = `更新於 ${hhmm(r.at)}`; box.append(at); }
+  if (r.at) { const at = document.createElement('div'); at.className = 'at'; at.textContent = `${hhmm(r.at)}更新`; box.append(at); }
   return box;
 }
 
