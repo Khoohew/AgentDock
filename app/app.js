@@ -1,4 +1,4 @@
-const VERSION = '1.9.1';
+const VERSION = '1.9.2';
 if (!window.api) {
   // 沒有 preload：不是在本程式的視窗裡執行，或 preload 沒載入成功。把現場資訊直接顯示出來。
   document.body.style.cssText = 'display:block;padding:30px;font:14px/1.7 system-ui,"Microsoft JhengHei",sans-serif';
@@ -126,6 +126,8 @@ async function probe(a) {
   if (!/(^|\.)muse\.ai$/i.test(host)) return false;
   try {
     const r = JSON.parse(await w.executeJavaScript('(' + probeIdentity.toString() + ')()'));
+    if (!r.avatar && r.avatarSrc && api.avatar) { try { r.avatar = await api.avatar(partOf(a), r.avatarSrc); } catch {} }
+    delete r.avatarSrc;
     if (!r.name && !r.email && !r.avatar) return false;
     a.profile = { ...(a.profile || {}), ...Object.fromEntries(Object.entries(r).filter(([, v]) => v)) };
     if (a.nameAuto && (a.profile.name || a.profile.email)) a.name = a.profile.name || a.profile.email;
@@ -138,9 +140,9 @@ function scheduleProbe(a) {
   if (kindOf(a) !== 'muse') return;
   if (a.profile && a.profile.avatar && a.profile.name) return;
   const n = probeTries.get(a.id) || 0;
-  if (n >= 6) return;
+  if (n >= 20) return;
   probeTries.set(a.id, n + 1);
-  setTimeout(async () => { if (!(await probe(a))) scheduleProbe(a); }, 3500);
+  setTimeout(async () => { await probe(a); scheduleProbe(a); }, 3500);
 }
 
 /* ---------- 額度：只有按下「額度」才會查詢 ---------- */

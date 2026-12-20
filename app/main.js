@@ -1,4 +1,4 @@
-const { app, BrowserWindow, ipcMain, session, shell, dialog } = require('electron');
+const { app, BrowserWindow, ipcMain, session, shell, dialog, net } = require('electron');
 const fs = require('fs');
 const path = require('path');
 const { fetchQuota, parseInPage } = require('./quota');
@@ -38,6 +38,19 @@ ipcMain.handle('quota', async (_e, partition, kind, proxy) => {
 });
 
 ipcMain.handle('quota-parse', (_e, raw) => parseInPage(raw));
+
+// 頭像圖常被跨域擋住頁面內 fetch；改由主程序用該帳號容器下載，轉 data URL 回傳
+ipcMain.handle('avatar', async (_e, partition, url) => {
+  if (!PART.test(partition) || !/^https:\/\//i.test(url || '')) return '';
+  try {
+    const res = await net.fetch(url, { session: session.fromPartition(partition), useSessionCookies: true });
+    if (!res.ok) return '';
+    const buf = Buffer.from(await res.arrayBuffer());
+    if (!buf.length || buf.length > 2 * 1024 * 1024) return '';
+    const type = res.headers.get('content-type') || 'image/png';
+    return `data:${type};base64,` + buf.toString('base64');
+  } catch { return ''; }
+});
 
 // 刪除帳號時，清掉該容器的全部登入資料
 ipcMain.handle('wipe', async (_e, partition) => {

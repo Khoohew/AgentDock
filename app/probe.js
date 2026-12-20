@@ -53,6 +53,7 @@ async function probeIdentity() {
       if (cand) name = cand;
     }
   } catch (e) {}
+  let avatarSrc = '';
   try {
     const sels = [
       '[data-hatch-avatar-host] img', '[data-hatch-avatar-media-static] img', '[class*="hatch-avatar"] img',
@@ -74,6 +75,7 @@ async function probeIdentity() {
       if (img) break;
     }
     if (img) {
+      avatarSrc = img.currentSrc || img.src || '';
       const blob = await (await fetch(img.currentSrc || img.src, { credentials: 'include' })).blob();
       const bmp = await createImageBitmap(blob);
       const size = 64, c = document.createElement('canvas');
@@ -83,40 +85,61 @@ async function probeIdentity() {
       avatar = c.toDataURL('image/png');
     }
   } catch (e) {}
-  return JSON.stringify({ name, email, avatar });
+  return JSON.stringify({ name, email, avatar, avatarSrc });
 }
 
 // 在已登入的 Muse 頁面內發出額度請求（同源 fetch，和瀏覽器自己發的一樣，不會被網站擋 403）。
 // 同樣會被 .toString() 注入，必須自給自足。
 async function museFetch(defaultId) {
-  const out = { checkStatus: 0, checkText: '', status: 0, text: '', id: '' };
-  const hdr = (extra) => Object.assign({ accept: '*/*' }, extra);
+  const out = { checkStatus: 0, checkText: '', status: 0, text: '', id: '', diag: '', diag2: '' };
   try {
-    const c = await fetch('/api/auth/check', { method: 'POST', credentials: 'include', headers: hdr({ 'content-type': 'application/json' }), body: '{}' });
+    const c = await fetch('/api/auth/check', { method: 'POST', credentials: 'include', headers: { accept: '*/*', 'content-type': 'application/json' }, body: '{}' });
     out.checkStatus = c.status; out.checkText = (await c.text()).slice(0, 4000);
   } catch (e) { out.checkText = 'ERR ' + e; }
+  // 1) 頁面 flight 資料裡可能已帶 usage，直接用，免打 server action
+  try {
+    const nf = Array.isArray(self.__next_f) ? self.__next_f : [];
+    const joined = nf.map((e) => Array.isArray(e) && typeof e[1] === 'string' ? e[1] : '').join('\n');
+    if (/percentUsed|percent_used|usageRowLabel|topupBalance/.test(joined)) {
+      out.status = 200; out.text = joined.slice(0, 200000); out.diag = 'flight';
+      return JSON.stringify(out);
+    }
+  } catch (e) {}
+  const paths = [...new Set([location.pathname || '/', '/'])];
   const act = async (id) => {
-    const r = await fetch('/', { method: 'POST', credentials: 'include', headers: { accept: 'text/x-component', 'content-type': 'text/plain;charset=UTF-8', 'next-action': id }, body: '[{"includeAgreement":true}]' });
-    return { status: r.status, text: await r.text() };
+    let last = { status: 0, text: '' };
+    for (const path of paths) {
+      const r = await fetch(path, { method: 'POST', credentials: 'include', headers: { accept: 'text/x-component', 'content-type': 'text/plain;charset=UTF-8', 'next-action': id }, body: '[{"includeAgreement":true}]' });
+      last = { status: r.status, text: await r.text() };
+      if (last.status !== 404 && last.status !== 409) break;
+    }
+    return last;
   };
-  const good = (r) => r.status >= 200 && r.status < 300 && /usage/.test(r.text);
+  const good = (r) => r.status >= 200 && r.status < 300 && /percentUsed|percent_used|usageRowLabel|topupBalance|"usage"/.test(r.text);
   try {
     let id = defaultId, r = await act(id);
-    out.diag = '';
     if (!good(r)) {
-      // 找出頁面載入過的所有腳本，掃描 server action 的 id 與名稱
       const urls = new Set([...document.querySelectorAll('script[src]')].map((x) => x.src));
       for (const e of performance.getEntriesByType('resource')) if (/_next\/static.*\.js/.test(e.name)) urls.add(e.name);
       const cands = [];
-      for (const u of [...urls].filter((x) => /_next\/static/.test(x)).slice(0, 80)) {
+      for (const u of [...urls].filter((x) => /_next\/static/.test(x)).slice(0, 120)) {
         try {
           const js = await (await fetch(u)).text();
-          const re = /createServerReference\)?\(\s*"([0-9a-f]{32,64})"([^)]{0,260}?)"([A-Za-z0-9_$]{3,60})"\s*\)/g;
-          let m; while ((m = re.exec(js))) cands.push([m[1], m[3]]);
+          // 寬鬆版：createServerReference("id", ... "name") 各種壓縮寫法
+          let m;
+          const re1 = /createServerReference\)?\s*\(\s*["']([0-9a-f]{32,64})["']([\s\S]{0,300}?)[,"']([A-Za-z_$][\w$]{2,60})["']\s*\)/g;
+          while ((m = re1.exec(js))) cands.push([m[1], m[3]]);
+          // 名稱在 id 附近：fetchSubscriptionAction 等關鍵字前後找 40 位 hex
+          const re2 = /(fetchSubscription\w*|SubscriptionAction|getSubscription\w*|fetchUsage\w*|getUsage\w*)/g;
+          while ((m = re2.exec(js))) {
+            const win = js.slice(Math.max(0, m.index - 400), m.index + 400);
+            for (const h of win.matchAll(/["']([0-9a-f]{40})["']/g)) cands.push([h[1], m[1]]);
+          }
         } catch (e) {}
       }
-      out.diag = 'actions:' + cands.length;
-      const pref = cands.filter((c) => /subscri|usage|quota|credit|billing|plan/i.test(c[1]));
+      const uniq = [...new Map(cands.map((c) => [c[0], c])).values()];
+      out.diag = 'actions:' + uniq.length;
+      const pref = uniq.filter((c) => /subscri|usage|quota|credit|billing|plan/i.test(c[1]));
       out.diag += ' match:' + pref.map((c) => c[1]).join('/').slice(0, 120);
       const seen = new Set([id]);
       for (const c of pref) {

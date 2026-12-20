@@ -7,4 +7,5 @@ contextBridge.exposeInMainWorld('api', {
   quotaParse: (raw) => ipcRenderer.invoke('quota-parse', raw),
   wipe: (p) => ipcRenderer.invoke('wipe', p),
   openExternal: (u) => ipcRenderer.invoke('open-external', u),
+  avatar: (p, u) => ipcRenderer.invoke('avatar', p, u),
 });
