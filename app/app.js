@@ -1,4 +1,4 @@
-const VERSION = '1.9.11';
+const VERSION = '1.9.12';
 if (!window.api) {
   // 沒有 preload：不是在本程式的視窗裡執行，或 preload 沒載入成功。把現場資訊直接顯示出來。
   document.body.style.cssText = 'display:block;padding:30px;font:14px/1.7 system-ui,"Microsoft JhengHei",sans-serif';
@@ -48,7 +48,7 @@ window.addEventListener('unhandledrejection', (e) => toast('發生錯誤：' + (
 /* ---------- 左側帳號列表 ---------- */
 function quotaLine(box, d) {
   const row = document.createElement('div'); row.className = 'row';
-  const lb = document.createElement('span'); lb.className = 'lb'; lb.textContent = String(d.label||'').replace('免費方案','免費').replace('額外符元','額外');
+  const lb = document.createElement('span'); lb.className = 'lb'; lb.textContent = d.label;
   const vl = document.createElement('span'); vl.className = 'vl';
   vl.textContent = d.used != null ? `剩餘 ${100 - d.used}%` : d.value;
   row.append(lb, vl); box.append(row);
