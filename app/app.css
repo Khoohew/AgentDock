@@ -57,3 +57,7 @@ label input, label select { display: block; width: 100%; margin-top: 3px; color:
 #toast.err { background: #b91c1c; }
 #list { overflow-x: hidden; }
 .q { word-break: break-all; }
+
+.item.dragging{opacity:.4}
+.item.over-top{box-shadow:0 -3px 0 0 #6ea8ff}
+.item.over-bot{box-shadow:0 3px 0 0 #6ea8ff}

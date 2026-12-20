@@ -1,4 +1,4 @@
-const VERSION = '1.9';
+const VERSION = '1.9.1';
 if (!window.api) {
   // 沒有 preload：不是在本程式的視窗裡執行，或 preload 沒載入成功。把現場資訊直接顯示出來。
   document.body.style.cssText = 'display:block;padding:30px;font:14px/1.7 system-ui,"Microsoft JhengHei",sans-serif';
@@ -74,6 +74,7 @@ function quotaEl(a) {
   return box;
 }
 
+let dragId = null;
 function renderList() {
   const box = $('#list');
   box.replaceChildren();
@@ -92,6 +93,27 @@ function renderList() {
     const q = quotaEl(a); if (q) info.append(q);
     it.append(av, info);
     it.onclick = () => select(a.id).catch((e) => toast('切換失敗：' + e.message, true));
+    // 拖曳排序
+    it.draggable = true;
+    it.ondragstart = (e) => { dragId = a.id; e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', a.id); it.classList.add('dragging'); };
+    it.ondragend = () => { dragId = null; box.querySelectorAll('.dragging,.over-top,.over-bot').forEach((x) => x.classList.remove('dragging', 'over-top', 'over-bot')); };
+    it.ondragover = (e) => {
+      if (!dragId || dragId === a.id) return;
+      e.preventDefault();
+      const r = it.getBoundingClientRect(), top = e.clientY < r.top + r.height / 2;
+      it.classList.toggle('over-top', top); it.classList.toggle('over-bot', !top);
+    };
+    it.ondragleave = () => it.classList.remove('over-top', 'over-bot');
+    it.ondrop = (e) => {
+      e.preventDefault();
+      if (!dragId || dragId === a.id) return;
+      const r = it.getBoundingClientRect(), after = e.clientY >= r.top + r.height / 2;
+      const moved = state.accounts.find((x) => x.id === dragId);
+      state.accounts = state.accounts.filter((x) => x !== moved);
+      const i = state.accounts.findIndex((x) => x.id === a.id);
+      state.accounts.splice(after ? i + 1 : i, 0, moved);
+      dragId = null; renderList(); persist();
+    };
     box.append(it);
   }
 }
