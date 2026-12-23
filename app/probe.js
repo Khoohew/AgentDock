@@ -110,24 +110,23 @@ async function museFetch(defaultId) {
       const fetchChunks = (paths) => Promise.all(paths.map((path) => fetch(path).then((x) => x.status === 200 ? x.text() : '').catch(() => '')));
       const page = await (await fetch('/', { credentials: 'include', headers: { accept: 'text/html' } })).text();
       const paths = chunkPaths(page).slice(0, 192);
-      let text = '', found = '';
+      let text = '', found = '', loader = null;
       for (let i = 0; i < paths.length && !found; i += 8) {
-        const bodies = await fetchChunks(paths.slice(i, i + 8));
-        for (const body of bodies) { const m = /"([0-9a-f]{40,})",[^"]{0,200}"fetchSubscriptionAction"/.exec(body); if (m) { found = m[1]; break; } }
-        if (found) break;
-        text += '\n' + bodies.join('\n');
+        const batch = (await fetchChunks(paths.slice(i, i + 8))).join('\n');
+        const m = /"([0-9a-f]{40,})",[^"]{0,200}"fetchSubscriptionAction"/.exec(batch);
+        if (m) { found = m[1]; break; }
+        if (loader) continue;
+        text += '\n' + batch;
         const mod = /\.A\((\d+)\)\.then\(\(\{[^}]*Settings/.exec(text)?.[1];
-        const loader = mod && new RegExp('[,{\\[]' + mod + ',\\w+=>\\{\\w+\\.v\\(\\w+=>Promise\\.all\\(\\[([^\\]]*)').exec(text);
-        if (!loader) continue;
+        loader = mod && new RegExp('[,{\\[]' + mod + ',\\w+=>\\{\\w+\\.v\\(\\w+=>Promise\\.all\\(\\[([^\\]]*)').exec(text);
+      }
+      if (!found && loader) {
         const settingsPaths = chunkPaths(loader[1]).slice(0, 32);
         out.diag = 'loader:' + settingsPaths.length;
         for (let j = 0; j < settingsPaths.length && !found; j += 8) {
-          for (const body of await fetchChunks(settingsPaths.slice(j, j + 8))) {
-            const m = /"([0-9a-f]{40,})",[^"]{0,200}"fetchSubscriptionAction"/.exec(body);
-            if (m) { found = m[1]; break; }
-          }
+          const m = /"([0-9a-f]{40,})",[^"]{0,200}"fetchSubscriptionAction"/.exec((await fetchChunks(settingsPaths.slice(j, j + 8))).join('\n'));
+          if (m) found = m[1];
         }
-        break;
       }
       if (!found) out.diag = (out.diag || '') + ' nofound paths:' + paths.length;
       if (found && found !== id) {
