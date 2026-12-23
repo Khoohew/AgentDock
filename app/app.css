@@ -94,6 +94,7 @@ button.add { padding: 9px; border-radius: 10px; }
 .item.active .sub,.item.active .q .lb,.item.active .q .rs,.item.active .q .at { color:rgba(232,238,245,.72); }
 .item.active .q .bar { background:rgba(255,255,255,.14); }
 .item.active .q .bar i { background:#4ade80; }
+.item.active .q .bar i.mid { background:#d97706; } .item.active .q .bar i.low { background:#dc2626; }
 
 /* V1.9.13 頂部緊湊 */
 #side { padding-top: 6px; }
