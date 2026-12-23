@@ -1,4 +1,4 @@
-const VERSION = '1.9.15';
+const VERSION = '1.9.16';
 if (!window.api) {
   // 沒有 preload：不是在本程式的視窗裡執行，或 preload 沒載入成功。把現場資訊直接顯示出來。
   document.body.style.cssText = 'display:block;padding:30px;font:14px/1.7 system-ui,"Microsoft JhengHei",sans-serif';
@@ -180,6 +180,26 @@ async function queryQuota() {
   toast(`額度已更新：${okN}/${list.length} 個帳號成功`, okN < list.length);
 }
 
+
+/* IME：host與webview各有selection會讓Windows IME失效，只讓active webview持有 */
+function releaseHostSelection(){
+  try{
+    const el=document.createElement('span');document.body.appendChild(el);
+    const r=document.createRange();r.setStart(el,0);
+    const sel=window.getSelection();sel.removeAllRanges();sel.addRange(r);sel.removeAllRanges();
+    el.remove();
+  }catch{}
+}
+const CLAIM_JS=`(()=>{try{const a=document.activeElement,s=window.getSelection();let ss,se,rg;if(a){ss=a.selectionStart;se=a.selectionEnd}if(s.rangeCount)rg=s.getRangeAt(0);const el=document.createElement('span');document.body.appendChild(el);const r=document.createRange();r.setStart(el,0);s.removeAllRanges();s.addRange(r);s.removeAllRanges();el.remove();requestAnimationFrame(()=>{try{if(ss>=0&&se>=0&&a){a.selectionStart=ss;a.selectionEnd=se}else if(rg)s.addRange(rg)}catch{}})}catch{}})()`;
+function focusWebview(w){
+  if(!w||dlg.open)return;
+  const ae=document.activeElement;
+  if(ae&&ae!==document.body&&ae.tagName!=='WEBVIEW'&&!/INPUT|TEXTAREA|SELECT/.test(ae.tagName))ae.blur();
+  releaseHostSelection();
+  try{w.focus()}catch{}
+  requestAnimationFrame(()=>{try{w.executeJavaScript(CLAIM_JS)}catch{}});
+}
+
 /* ---------- 帳號頁面 ---------- */
 async function ensureView(a) {
   if (views.has(a.id)) return views.get(a.id);
@@ -211,7 +231,7 @@ async function select(id) {
   renderList(); persist();
   await ensureView(a);
   for (const [k, w] of views) w.classList.toggle('hidden', k !== state.active);
-  const aw = views.get(state.active); if (aw) setTimeout(() => { try { aw.focus(); } catch {} }, 50);
+  const aw = views.get(state.active); if (aw) setTimeout(() => focusWebview(aw), 50);
   try { $('#url').value = cur().getURL() || a.url; } catch { $('#url').value = a.url; }
 }
 
@@ -227,13 +247,15 @@ $('#url').addEventListener('keydown', (e) => {
   if (w && v) w.loadURL(fixUrl(v));
 });
 document.title = 'AgentDock v' + VERSION;
-window.addEventListener('focus', () => { const w = cur(); if (w && !dlg.open) setTimeout(() => { try { w.focus(); } catch {} }, 50); });
+window.addEventListener('focus', () => { const w = cur(); if (w) setTimeout(() => focusWebview(w), 50); });
+document.addEventListener('mousedown', (e) => { if (e.target && e.target.tagName === 'WEBVIEW') focusWebview(e.target); }, true);
 $('#qrefresh').onclick = queryQuota;
 $('#dev').onclick = act((w) => w.openDevTools());
 $('#edit').onclick = () => { const a = state.accounts.find((x) => x.id === state.active); if (a) openDlg(a); };
 
 /* ---------- 新增／編輯 ---------- */
 const dlg = $('#dlg');
+dlg.addEventListener('close', () => { const w = cur(); if (w) setTimeout(() => focusWebview(w), 50); });
 PRESETS.forEach((p, i) => { const o = document.createElement('option'); o.value = i; o.textContent = p.n; $('#preset').append(o); });
 $('#preset').onchange = () => {
   const p = PRESETS[+$('#preset').value];
