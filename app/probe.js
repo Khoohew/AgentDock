@@ -109,10 +109,13 @@ async function museFetch(defaultId) {
       const chunkPaths = (text) => [...new Set((text.match(/static\/(?:immutable\/)?chunks\/[\w~.-]+\.js/g) || []).map((x) => '/_next/' + x))];
       const fetchChunks = (paths) => Promise.all(paths.map((path) => fetch(path).then((x) => x.status === 200 ? x.text() : '').catch(() => '')));
       const page = await (await fetch('/', { credentials: 'include', headers: { accept: 'text/html' } })).text();
-      const paths = chunkPaths(page).slice(0, 96);
+      const paths = chunkPaths(page).slice(0, 192);
       let text = '', found = '';
       for (let i = 0; i < paths.length && !found; i += 8) {
-        text += '\n' + (await fetchChunks(paths.slice(i, i + 8))).join('\n');
+        const bodies = await fetchChunks(paths.slice(i, i + 8));
+        for (const body of bodies) { const m = /"([0-9a-f]{40,})",[^"]{0,200}"fetchSubscriptionAction"/.exec(body); if (m) { found = m[1]; break; } }
+        if (found) break;
+        text += '\n' + bodies.join('\n');
         const mod = /\.A\((\d+)\)\.then\(\(\{[^}]*Settings/.exec(text)?.[1];
         const loader = mod && new RegExp('[,{\\[]' + mod + ',\\w+=>\\{\\w+\\.v\\(\\w+=>Promise\\.all\\(\\[([^\\]]*)').exec(text);
         if (!loader) continue;

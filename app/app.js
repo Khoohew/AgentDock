@@ -1,4 +1,4 @@
-const VERSION = '1.9.13';
+const VERSION = '1.9.14';
 if (!window.api) {
   // 沒有 preload：不是在本程式的視窗裡執行，或 preload 沒載入成功。把現場資訊直接顯示出來。
   document.body.style.cssText = 'display:block;padding:30px;font:14px/1.7 system-ui,"Microsoft JhengHei",sans-serif';
@@ -211,6 +211,7 @@ async function select(id) {
   renderList(); persist();
   await ensureView(a);
   for (const [k, w] of views) w.classList.toggle('hidden', k !== state.active);
+  const aw = views.get(state.active); if (aw) setTimeout(() => { try { aw.focus(); } catch {} }, 50);
   try { $('#url').value = cur().getURL() || a.url; } catch { $('#url').value = a.url; }
 }
 
@@ -226,6 +227,7 @@ $('#url').addEventListener('keydown', (e) => {
   if (w && v) w.loadURL(fixUrl(v));
 });
 document.title = 'AgentDock v' + VERSION;
+window.addEventListener('focus', () => { const w = cur(); if (w && !dlg.open) setTimeout(() => { try { w.focus(); } catch {} }, 50); });
 $('#qrefresh').onclick = queryQuota;
 $('#dev').onclick = act((w) => w.openDevTools());
 $('#edit').onclick = () => { const a = state.accounts.find((x) => x.id === state.active); if (a) openDlg(a); };
