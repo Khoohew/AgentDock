@@ -17,16 +17,27 @@ jobs:
         with: { distribution: temurin, java-version: '17' }
       - uses: gradle/actions/setup-gradle@v4
         with: { gradle-version: '8.11.1' }
+      - name: 還原固定簽章
+        env:
+          KEY: ${{ secrets.KEYSTORE_BASE64 }}
+        run: |
+          if [ -n "$KEY" ]; then
+            echo "$KEY" | base64 -d > "$RUNNER_TEMP/ks.p12"
+            echo "KEYSTORE_FILE=$RUNNER_TEMP/ks.p12" >> "$GITHUB_ENV"
+          fi
       - name: 打包安卓版
         run: gradle -p android assembleDebug --no-daemon
       - name: 打包電腦版與安卓版
         run: |
-          cp android/app/build/outputs/apk/debug/app-debug.apk AgentDock-Android.apk
+          # 沒有固定簽章時用不同檔名，避免裝了之後無法覆蓋更新
+          APK=AgentDock-Android.apk
+          [ -n "$KEYSTORE_FILE" ] || APK=AgentDock-Android-temp-signature.apk
+          cp android/app/build/outputs/apk/debug/app-debug.apk "$APK"
           (cd pc && zip -r ../AgentDock-PC.zip .)
       - name: 發佈到 Releases
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "build-$GITHUB_RUN_NUMBER" AgentDock-PC.zip AgentDock-Android.apk \
+          gh release create "build-$GITHUB_RUN_NUMBER" AgentDock-PC.zip AgentDock-Android*.apk \
             --target "$GITHUB_SHA" --title "AgentDock build $GITHUB_RUN_NUMBER" --latest \
             --notes "電腦版下載 AgentDock-PC.zip；安卓版下載 AgentDock-Android.apk。"
