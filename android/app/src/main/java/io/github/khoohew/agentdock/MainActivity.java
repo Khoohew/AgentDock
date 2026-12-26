@@ -150,10 +150,9 @@ public class MainActivity extends Activity {
         title.setSingleLine();
         title.setEllipsize(TextUtils.TruncateAt.END);
         bar.addView(title, new LinearLayout.LayoutParams(0, -2, 1));
-        bar.addView(button("←", v -> { WebView w = views.get(active); if (w != null && w.canGoBack()) w.goBack(); }));
         bar.addView(button("⟳", v -> { WebView w = views.get(active); if (w != null) w.reload(); }));
         bar.addView(button("⚙", v -> accountMenu()));
-        main.addView(bar, new LinearLayout.LayoutParams(-1, -2));
+        main.addView(bar, new LinearLayout.LayoutParams(-1, dp(36))); // 上一頁用系統返回手勢
 
         // 網址列：郵件裡的登入連結要貼在這裡開啟，才會登入到目前這個帳號
         urlBar = new EditText(this);
@@ -168,8 +167,10 @@ public class MainActivity extends Activity {
             String u = urlBar.getText().toString().trim();
             if (w != null && !u.isEmpty()) w.loadUrl(u.matches("(?i)^https?://.*") ? u : "https://" + u);
             urlBar.clearFocus();
+            urlBar.setVisibility(View.GONE);
             return true;
         });
+        urlBar.setVisibility(View.GONE); // 平常隱藏，從 ⚙ 選單打開
         main.addView(urlBar, new LinearLayout.LayoutParams(-1, -2));
 
         stage = new FrameLayout(this);
@@ -319,9 +320,10 @@ public class MainActivity extends Activity {
     private void accountMenu() {
         if (find(active) == null) return;
         dialog()
-                .setItems(new String[] {"改名", "重新讀取名稱和頭像", "刪除帳號"}, (d, which) -> {
+                .setItems(new String[] {"改名", "重新讀取名稱和頭像", "開啟網址／貼上登入連結", "刪除帳號"}, (d, which) -> {
                     if (which == 0) rename();
                     else if (which == 1) { startProbe(active); toast("讀取中，約需 10 秒"); }
+                    else if (which == 2) { urlBar.setVisibility(View.VISIBLE); urlBar.requestFocus(); }
                     else confirmDelete();
                 })
                 .show();
@@ -608,6 +610,7 @@ public class MainActivity extends Activity {
     public void onBackPressed() {
         WebView w = views.get(active);
         if (drawer != null && drawer.getVisibility() == View.VISIBLE) showDrawer(false);
+        else if (urlBar != null && urlBar.getVisibility() == View.VISIBLE) urlBar.setVisibility(View.GONE);
         else if (w != null && w.canGoBack()) w.goBack();
         else moveTaskToBack(true);
     }
@@ -676,7 +679,7 @@ public class MainActivity extends Activity {
         TextView b = text(s, 14, fg());
         b.setGravity(Gravity.CENTER);
         b.setMinWidth(dp(40));
-        b.setMinHeight(dp(38));
+        b.setMinHeight(dp(34));
         b.setPadding(dp(8), 0, dp(8), 0);
         b.setClickable(true);
         b.setOnClickListener(click);
