@@ -5,6 +5,7 @@ import android.app.Activity;
 import android.app.AlertDialog;
 import android.app.DownloadManager;
 import android.content.ActivityNotFoundException;
+import android.content.ClipData;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
@@ -24,6 +25,7 @@ import android.view.View;
 import android.view.ViewGroup;
 import android.view.inputmethod.EditorInfo;
 import android.webkit.CookieManager;
+import android.webkit.MimeTypeMap;
 import android.webkit.RenderProcessGoneDetail;
 import android.webkit.URLUtil;
 import android.webkit.ValueCallback;
@@ -451,7 +453,7 @@ public class MainActivity extends Activity {
                 if (fileCallback != null) fileCallback.onReceiveValue(null);
                 fileCallback = callback;
                 try {
-                    startActivityForResult(params.createIntent(), PICK_FILE);
+                    startActivityForResult(pickIntent(params), PICK_FILE);
                 } catch (ActivityNotFoundException e) {
                     fileCallback = null;
                     return false;
@@ -602,8 +604,44 @@ public class MainActivity extends Activity {
     @Override
     protected void onActivityResult(int request, int result, Intent data) {
         if (request != PICK_FILE || fileCallback == null) return;
-        fileCallback.onReceiveValue(WebChromeClient.FileChooserParams.parseResult(result, data));
+        Uri[] picked = pickedFiles(result, data);
+        fileCallback.onReceiveValue(picked);
         fileCallback = null;
+        if (result == RESULT_OK && picked == null) toast("沒有取得檔案，請換一個選擇方式（例如「檔案管理」）");
+    }
+
+    private static Intent pickIntent(WebChromeClient.FileChooserParams params) {
+        List<String> types = new ArrayList<>();
+        for (String accept : params.getAcceptTypes()) {
+            for (String t : accept.split(",")) {
+                t = t.trim();
+                if (t.startsWith(".")) t = MimeTypeMap.getSingleton().getMimeTypeFromExtension(t.substring(1).toLowerCase(Locale.ROOT));
+                if (t != null && t.contains("/")) types.add(t);
+            }
+        }
+        Intent i = new Intent(Intent.ACTION_GET_CONTENT);
+        i.addCategory(Intent.CATEGORY_OPENABLE);
+        i.setType(types.size() == 1 ? types.get(0) : "*/*");
+        if (types.size() > 1) i.putExtra(Intent.EXTRA_MIME_TYPES, types.toArray(new String[0]));
+        if (params.getMode() == WebChromeClient.FileChooserParams.MODE_OPEN_MULTIPLE) {
+            i.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
+        }
+        return i;
+    }
+
+    /** 有些相簿把結果放在 ClipData 而不是 data，系統預設的解析會漏掉。 */
+    private static Uri[] pickedFiles(int result, Intent data) {
+        if (result != RESULT_OK || data == null) return null;
+        ClipData clip = data.getClipData();
+        if (clip != null && clip.getItemCount() > 0) {
+            List<Uri> uris = new ArrayList<>();
+            for (int i = 0; i < clip.getItemCount(); i++) {
+                Uri u = clip.getItemAt(i).getUri();
+                if (u != null) uris.add(u);
+            }
+            if (!uris.isEmpty()) return uris.toArray(new Uri[0]);
+        }
+        return data.getData() == null ? null : new Uri[] {data.getData()};
     }
 
     @Override
