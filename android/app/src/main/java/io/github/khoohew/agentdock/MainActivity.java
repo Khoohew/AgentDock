@@ -8,6 +8,7 @@ import android.content.ActivityNotFoundException;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
+import android.content.res.Configuration;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
 import android.graphics.Color;
@@ -31,7 +32,6 @@ import android.webkit.WebResourceRequest;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
-import android.widget.Button;
 import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.widget.ImageView;
@@ -56,10 +56,12 @@ import java.net.HttpURLConnection;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.text.SimpleDateFormat;
+import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Date;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
@@ -78,6 +80,26 @@ public class MainActivity extends Activity {
     private final Set<String> waitingQuota = new HashSet<>();
     private ValueCallback<Uri[]> fileCallback;
     private String museScript;
+
+    // 看頁面左側實際的背景色判斷深淺，有變化才回報
+    private static final String THEME_WATCHER = "(() => { if (window.__adTheme) return; window.__adTheme = 1;"
+            + "const c = document.createElement('canvas'); c.width = c.height = 1;"
+            + "const x = c.getContext('2d', { willReadFrequently: true }); let last;"
+            + "setInterval(() => { let el = document.elementFromPoint(4, innerHeight / 2) || document.body, dark;"
+            + "for (; el; el = el.parentElement) { x.clearRect(0, 0, 1, 1); x.fillStyle = 'transparent';"
+            + "x.fillStyle = getComputedStyle(el).backgroundColor; x.fillRect(0, 0, 1, 1);"
+            + "const p = x.getImageData(0, 0, 1, 1).data;"
+            + "if (p[3] > 128) { dark = p[0] * 0.3 + p[1] * 0.6 + p[2] * 0.1 < 128; break; } }"
+            + "if (dark === undefined) dark = matchMedia('(prefers-color-scheme: dark)').matches;"
+            + "if (dark !== last) { last = dark; agentdockBridge.postMessage(JSON.stringify({ type: 'theme', data: { dark } })); }"
+            + "}, 1500); })()";
+
+    private final Map<String, Boolean> darkById = new HashMap<>();
+    private final Map<String, WebView> probes = new HashMap<>();
+    private final List<TextView> buttons = new ArrayList<>();
+    private boolean dark;
+    private TextView brand;
+    private LinearLayout main;
 
     private FrameLayout stage;
     private LinearLayout drawer, list;
@@ -107,7 +129,11 @@ public class MainActivity extends Activity {
         active = prefs.getString("active", "");
         deletePendingProfiles();
         museScript = readAsset("muse.js");
+        boolean systemDark = (getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK)
+                == Configuration.UI_MODE_NIGHT_YES;
+        dark = prefs.getBoolean("dark", systemDark);
         buildUi();
+        applyTheme();
         if (accounts.length() == 0) addAccount();
         else select(find(active) != null ? active : accounts.optJSONObject(0).optString("id"));
     }
@@ -117,7 +143,7 @@ public class MainActivity extends Activity {
         FrameLayout root = new FrameLayout(this);
         root.setBackgroundColor(Color.WHITE);
 
-        LinearLayout main = column();
+        main = column();
         LinearLayout bar = row();
         bar.addView(button("☰", v -> showDrawer(true)));
         title = text("AgentDock", 16, Color.BLACK);
@@ -156,18 +182,19 @@ public class MainActivity extends Activity {
         root.addView(shade);
 
         drawer = column();
-        drawer.setBackgroundColor(Color.WHITE);
         drawer.setClickable(true);
-        drawer.setPadding(dp(12), dp(12), dp(12), dp(12));
-        drawer.addView(text("By 邱少華 & Claude & Muse", 11, Color.GRAY));
-        drawer.addView(text("AgentDock", 22, Color.BLACK));
-        drawer.addView(button("額度", v -> queryQuota()));
+        drawer.setPadding(dp(8), dp(8), dp(8), dp(8));
+        drawer.addView(text("By 邱少華 & Claude & Muse", 10, Color.GRAY));
+        brand = text("AgentDock", 18, Color.BLACK);
+        drawer.addView(brand);
+        drawer.addView(button("額度", v -> queryQuota()), wide());
         ScrollView scroll = new ScrollView(this);
         list = column();
         scroll.addView(list);
         drawer.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1));
-        drawer.addView(button("＋ 新增帳號", v -> addAccount()), new LinearLayout.LayoutParams(-1, -2));
-        root.addView(drawer, new FrameLayout.LayoutParams(dp(300), -1, Gravity.START));
+        drawer.addView(button("＋ 新增帳號", v -> addAccount()), wide());
+        int width = Math.min(dp(224), getResources().getDisplayMetrics().widthPixels * 7 / 10);
+        root.addView(drawer, new FrameLayout.LayoutParams(width, -1, Gravity.START));
 
         setContentView(root);
         showDrawer(false);
@@ -187,16 +214,16 @@ public class MainActivity extends Activity {
             String id = a.optString("id");
 
             LinearLayout item = column();
-            item.setPadding(dp(8), dp(10), dp(8), dp(10));
-            if (id.equals(active)) item.setBackgroundColor(0x222563EB);
+            item.setPadding(dp(6), dp(8), dp(6), dp(8));
+            if (id.equals(active)) item.setBackgroundColor(0x332563EB);
 
             LinearLayout head = row();
-            head.addView(avatar(a), new LinearLayout.LayoutParams(dp(48), dp(48)));
+            head.addView(avatar(a), new LinearLayout.LayoutParams(dp(36), dp(36)));
             LinearLayout names = column();
-            names.setPadding(dp(10), 0, 0, 0);
-            names.addView(text(a.optString("name"), 15, Color.BLACK));
-            names.addView(text(a.optString("email", "muse.ai"), 11, Color.GRAY));
-            head.addView(names);
+            names.setPadding(dp(8), 0, 0, 0);
+            names.addView(line(a.optString("name"), 14, fg()));
+            names.addView(line(a.optString("email", "muse.ai"), 10, Color.GRAY));
+            head.addView(names, new LinearLayout.LayoutParams(0, -2, 1));
             item.addView(head);
             addQuota(item, a, id);
 
@@ -247,8 +274,9 @@ public class MainActivity extends Activity {
             JSONObject d = q.optJSONObject(key);
             if (d == null) continue;
             String value = d.isNull("used") ? d.optString("value") : "剩餘 " + (100 - d.optInt("used")) + "%";
-            item.addView(text(d.optString("label") + "　" + value, 13, Color.BLACK));
-            if (!d.isNull("sub")) item.addView(text(d.optString("sub"), 11, Color.GRAY));
+            item.addView(text(d.optString("label") + "　" + value, 12, fg()));
+            String sub = d.isNull("sub") ? "" : d.optString("sub").replaceFirst("每週上限[會將]於\\s*", "");
+            if (!sub.isEmpty()) item.addView(text(sub, 10, Color.GRAY));
         }
         item.addView(text(at + " 更新", 10, Color.GRAY));
     }
@@ -284,13 +312,16 @@ public class MainActivity extends Activity {
         for (WebView w : views.values()) w.setVisibility(w == current ? View.VISIBLE : View.INVISIBLE);
         title.setText(find(id).optString("name"));
         urlBar.setText(current.getUrl() == null ? HOME : current.getUrl());
+        Boolean d = darkById.get(id);
+        if (d != null) setDark(d);
     }
 
     private void accountMenu() {
         if (find(active) == null) return;
-        new AlertDialog.Builder(this)
-                .setItems(new String[] {"改名", "刪除帳號"}, (d, which) -> {
+        dialog()
+                .setItems(new String[] {"改名", "重新讀取名稱和頭像", "刪除帳號"}, (d, which) -> {
                     if (which == 0) rename();
+                    else if (which == 1) { startProbe(active); toast("讀取中，約需 10 秒"); }
                     else confirmDelete();
                 })
                 .show();
@@ -298,9 +329,10 @@ public class MainActivity extends Activity {
 
     private void rename() {
         JSONObject a = find(active);
-        EditText input = new EditText(this);
+        AlertDialog.Builder builder = dialog();
+        EditText input = new EditText(builder.getContext());
         input.setText(a.optString("name"));
-        new AlertDialog.Builder(this).setTitle("改名（留空＝自動）").setView(input)
+        builder.setTitle("改名（留空＝自動）").setView(input)
                 .setNegativeButton("取消", null)
                 .setPositiveButton("儲存", (d, w) -> {
                     String n = input.getText().toString().trim();
@@ -310,13 +342,14 @@ public class MainActivity extends Activity {
                     } catch (JSONException ignored) { }
                     save();
                     title.setText(a.optString("name"));
+                    if (n.isEmpty()) startProbe(a.optString("id"));
                 })
                 .show();
     }
 
     private void confirmDelete() {
         String id = active;
-        new AlertDialog.Builder(this)
+        dialog()
                 .setMessage("刪除「" + find(id).optString("name") + "」？本程式裡的登入狀態會被清除。")
                 .setNegativeButton("取消", null)
                 .setPositiveButton("刪除", (d, w) -> delete(id))
@@ -330,7 +363,9 @@ public class MainActivity extends Activity {
         p.getCookieManager().flush();
         p.getWebStorage().deleteAllData();
         w.clearCache(true);
+        stopProbe(id);
         destroyView(id);
+        darkById.remove(id);
         for (int i = 0; i < accounts.length(); i++) {
             if (accounts.optJSONObject(i).optString("id").equals(id)) { accounts.remove(i); break; }
         }
@@ -392,9 +427,11 @@ public class MainActivity extends Activity {
             public void onPageFinished(WebView view, String url) {
                 if (!isMuse(url)) return;
                 loaded.add(id);
+                view.evaluateJavascript(THEME_WATCHER, null);
                 view.postDelayed(() -> {
                     if (views.get(id) != view) return;
-                    run(view, "identity");
+                    JSONObject a = find(id);
+                    if (a != null && !a.has("avatar")) startProbe(id);
                     if (waitingQuota.contains(id)) run(view, "quota");
                 }, 3500);
             }
@@ -505,6 +542,11 @@ public class MainActivity extends Activity {
         try {
             JSONObject m = new JSONObject(json);
             JSONObject data = m.getJSONObject("data");
+            if ("theme".equals(m.optString("type"))) {
+                darkById.put(id, data.optBoolean("dark"));
+                if (id.equals(active)) setDark(data.optBoolean("dark"));
+                return;
+            }
             if ("quota".equals(m.optString("type"))) {
                 if (waitingQuota.contains(id)) setQuota(id, data);
                 return;
@@ -517,6 +559,7 @@ public class MainActivity extends Activity {
             if (!avatar.isEmpty()) a.put("avatar", avatar);
             else if (data.optString("avatarSrc").startsWith("https://")) fetchAvatar(id, data.optString("avatarSrc"));
             save();
+            if (!name.isEmpty() && (!avatar.isEmpty() || !data.optString("avatarSrc").isEmpty())) stopProbe(id);
             if (id.equals(active)) title.setText(a.optString("name"));
             if (drawer.getVisibility() == View.VISIBLE) renderList();
         } catch (JSONException ignored) { }
@@ -577,6 +620,7 @@ public class MainActivity extends Activity {
 
     @Override
     protected void onDestroy() {
+        for (String id : probes.keySet().toArray(new String[0])) stopProbe(id);
         for (String id : views.keySet().toArray(new String[0])) destroyView(id);
         super.onDestroy();
     }
@@ -628,14 +672,111 @@ public class MainActivity extends Activity {
         return t;
     }
 
-    private Button button(String s, View.OnClickListener click) {
-        Button b = new Button(this);
-        b.setText(s);
-        b.setAllCaps(false);
-        b.setMinWidth(dp(44));
-        b.setMinimumWidth(dp(44));
+    private TextView button(String s, View.OnClickListener click) {
+        TextView b = text(s, 14, fg());
+        b.setGravity(Gravity.CENTER);
+        b.setMinWidth(dp(40));
+        b.setMinHeight(dp(38));
+        b.setPadding(dp(8), 0, dp(8), 0);
+        b.setClickable(true);
         b.setOnClickListener(click);
+        buttons.add(b);
         return b;
+    }
+
+    private LinearLayout.LayoutParams wide() {
+        LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(-1, -2);
+        p.setMargins(0, dp(6), 0, dp(6));
+        return p;
+    }
+
+    private TextView line(String s, int sp, int color) {
+        TextView t = text(s, sp, color);
+        t.setSingleLine();
+        t.setEllipsize(TextUtils.TruncateAt.END);
+        return t;
+    }
+
+    /* ---------- 深淺色：跟著目前帳號的 Muse 頁面 ---------- */
+    private int bg() { return dark ? 0xFF141414 : Color.WHITE; }
+
+    private int fg() { return dark ? 0xFFEDEDED : 0xFF111111; }
+
+    private void setDark(boolean value) {
+        if (dark == value) return;
+        dark = value;
+        prefs.edit().putBoolean("dark", value).apply();
+        applyTheme();
+    }
+
+    private void applyTheme() {
+        main.setBackgroundColor(bg());
+        drawer.setBackgroundColor(bg());
+        title.setTextColor(fg());
+        urlBar.setTextColor(fg());
+        urlBar.setBackgroundColor(bg());
+        brand.setTextColor(fg());
+        for (TextView b : buttons) {
+            b.setTextColor(fg());
+            GradientDrawable shape = new GradientDrawable();
+            shape.setCornerRadius(dp(8));
+            shape.setColor(dark ? 0xFF2A2A2A : 0xFFEDEEF0);
+            b.setBackground(shape);
+        }
+        getWindow().setStatusBarColor(bg());
+        getWindow().setNavigationBarColor(bg());
+        int light = View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR | View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR;
+        getWindow().getDecorView().setSystemUiVisibility(dark ? 0 : light);
+        if (drawer.getVisibility() == View.VISIBLE) renderList();
+    }
+
+    private AlertDialog.Builder dialog() {
+        return new AlertDialog.Builder(this, dark
+                ? android.R.style.Theme_DeviceDefault_Dialog_Alert
+                : android.R.style.Theme_DeviceDefault_Light_Dialog_Alert);
+    }
+
+    /* ---------- 背景讀取名稱和頭像 ---------- */
+    /** 手機版網頁上看不到名稱和頭像，所以在背景用電腦版版面讀一次，讀到或超時後就關掉。 */
+    @SuppressLint("SetJavaScriptEnabled")
+    private void startProbe(String id) {
+        if (probes.containsKey(id) || find(id) == null) return;
+        WebView w = new WebView(this);
+        WebViewCompat.setProfile(w, "acct-" + id);
+        WebSettings s = w.getSettings();
+        s.setJavaScriptEnabled(true);
+        s.setDomStorageEnabled(true);
+        s.setAllowFileAccess(false);
+        s.setUseWideViewPort(true);
+        s.setUserAgentString(s.getUserAgentString()
+                .replaceFirst("\\(Linux; Android[^)]*\\)", "(X11; Linux x86_64)")
+                .replace("Version/4.0 ", "").replace(" Mobile", ""));
+        WebViewCompat.addWebMessageListener(w, "agentdockBridge", Collections.singleton(HOME),
+                (view, message, origin, isMainFrame, reply) -> {
+                    if (isMainFrame) onMessage(id, message.getData());
+                });
+        w.setWebViewClient(new WebViewClient() {
+            @Override
+            public boolean onRenderProcessGone(WebView view, RenderProcessGoneDetail detail) {
+                stopProbe(id);
+                return true;
+            }
+        });
+        w.setVisibility(View.INVISIBLE);
+        stage.addView(w, 0, new FrameLayout.LayoutParams(dp(1280), dp(900)));
+        probes.put(id, w);
+        w.loadUrl(HOME);
+        for (int i = 1; i <= 5; i++) {
+            stage.postDelayed(() -> { if (probes.get(id) == w) run(w, "identity"); }, i * 5000L);
+        }
+        stage.postDelayed(() -> { if (probes.get(id) == w) stopProbe(id); }, 30000);
+    }
+
+    private void stopProbe(String id) {
+        WebView w = probes.remove(id);
+        if (w == null) return;
+        stage.removeView(w);
+        stage.post(w::destroy); // 延後銷毀：可能正從它的訊息回呼裡呼叫
     }
 
     private GradientDrawable circle(int color) {
