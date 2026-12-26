@@ -278,6 +278,7 @@ public class MainActivity extends Activity {
             if (d == null) continue;
             String value = d.isNull("used") ? d.optString("value") : "剩餘 " + (100 - d.optInt("used")) + "%";
             item.addView(text(d.optString("label") + "　" + value, 12, fg()));
+            if (!d.isNull("used")) item.addView(quotaBar(100 - d.optInt("used")), barLayout());
             String sub = d.isNull("sub") ? "" : d.optString("sub").replaceFirst("每週上限[會將]於\\s*", "");
             if (!sub.isEmpty()) item.addView(text(sub, 10, Color.GRAY));
         }
@@ -723,6 +724,23 @@ public class MainActivity extends Activity {
         b.setOnClickListener(click);
         buttons.add(b);
         return b;
+    }
+
+    /** 剩餘額度指示條，顏色門檻與電腦版一致。 */
+    private View quotaBar(int remaining) {
+        LinearLayout track = row();
+        track.setBackgroundColor(0x40808080);
+        View fill = new View(this);
+        fill.setBackgroundColor(remaining <= 10 ? 0xFFDC2626 : remaining <= 30 ? 0xFFD97706 : 0xFF16A34A);
+        track.setWeightSum(100);
+        track.addView(fill, new LinearLayout.LayoutParams(0, -1, remaining));
+        return track;
+    }
+
+    private LinearLayout.LayoutParams barLayout() {
+        LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(-1, dp(4));
+        p.setMargins(0, dp(2), 0, dp(2));
+        return p;
     }
 
     private LinearLayout.LayoutParams wide() {
