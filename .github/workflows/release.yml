@@ -1,0 +1,32 @@
+name: release
+on:
+  push:
+    branches: [main]
+    paths: ['pc/**', 'android/**', '.github/workflows/release.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: '17' }
+      - uses: gradle/actions/setup-gradle@v4
+        with: { gradle-version: '8.11.1' }
+      - name: 打包安卓版
+        run: gradle -p android assembleDebug --no-daemon
+      - name: 打包電腦版與安卓版
+        run: |
+          cp android/app/build/outputs/apk/debug/app-debug.apk AgentDock-Android.apk
+          (cd pc && zip -r ../AgentDock-PC.zip .)
+      - name: 發佈到 Releases
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "build-$GITHUB_RUN_NUMBER" AgentDock-PC.zip AgentDock-Android.apk \
+            --target "$GITHUB_SHA" --title "AgentDock build $GITHUB_RUN_NUMBER" --latest \
+            --notes "電腦版下載 AgentDock-PC.zip；安卓版下載 AgentDock-Android.apk。"

@@ -3,3 +3,6 @@ dist/
 runtime/
 electron.zip
 *.log
+android/.gradle/
+android/build/
+android/app/build/

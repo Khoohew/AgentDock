@@ -1,0 +1,647 @@
+package io.github.khoohew.agentdock;
+
+import android.annotation.SuppressLint;
+import android.app.Activity;
+import android.app.AlertDialog;
+import android.app.DownloadManager;
+import android.content.ActivityNotFoundException;
+import android.content.Context;
+import android.content.Intent;
+import android.content.SharedPreferences;
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
+import android.graphics.Color;
+import android.graphics.drawable.GradientDrawable;
+import android.net.Uri;
+import android.os.Bundle;
+import android.os.Environment;
+import android.text.InputType;
+import android.text.TextUtils;
+import android.util.Base64;
+import android.view.Gravity;
+import android.view.View;
+import android.view.ViewGroup;
+import android.view.inputmethod.EditorInfo;
+import android.webkit.CookieManager;
+import android.webkit.RenderProcessGoneDetail;
+import android.webkit.URLUtil;
+import android.webkit.ValueCallback;
+import android.webkit.WebChromeClient;
+import android.webkit.WebResourceRequest;
+import android.webkit.WebSettings;
+import android.webkit.WebView;
+import android.webkit.WebViewClient;
+import android.widget.Button;
+import android.widget.EditText;
+import android.widget.FrameLayout;
+import android.widget.ImageView;
+import android.widget.LinearLayout;
+import android.widget.ScrollView;
+import android.widget.TextView;
+import android.widget.Toast;
+
+import androidx.webkit.Profile;
+import androidx.webkit.ProfileStore;
+import androidx.webkit.WebViewCompat;
+import androidx.webkit.WebViewFeature;
+
+import org.json.JSONArray;
+import org.json.JSONException;
+import org.json.JSONObject;
+
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.net.HttpURLConnection;
+import java.net.URL;
+import java.nio.charset.StandardCharsets;
+import java.text.SimpleDateFormat;
+import java.util.Collections;
+import java.util.Date;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Set;
+
+/** 每個帳號一個 WebView Profile：Cookie 與本機儲存彼此隔離。 */
+public class MainActivity extends Activity {
+    private static final String HOME = "https://muse.ai";
+    private static final int PICK_FILE = 1;
+    private static final int ACCENT = 0xFF2563EB;
+
+    private SharedPreferences prefs;
+    private JSONArray accounts = new JSONArray();
+    private String active = "";
+    private final Map<String, WebView> views = new HashMap<>();
+    private final Set<String> loaded = new HashSet<>();
+    private final Set<String> waitingQuota = new HashSet<>();
+    private ValueCallback<Uri[]> fileCallback;
+    private String museScript;
+
+    private FrameLayout stage;
+    private LinearLayout drawer, list;
+    private View shade;
+    private TextView title;
+    private EditText urlBar;
+
+    @Override
+    protected void onCreate(Bundle state) {
+        super.onCreate(state);
+        if (!WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)
+                || !WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)) {
+            // 不支援多配置文件時絕不退回共用模式，否則帳號會混在一起
+            TextView t = text("這支手機的「Android System WebView」不支援多帳號隔離。\n\n"
+                    + "請在應用商店更新 Android System WebView 或 Chrome，再重新開啟。", 16, Color.BLACK);
+            t.setPadding(dp(24), dp(48), dp(24), dp(24));
+            t.setBackgroundColor(Color.WHITE);
+            setContentView(t);
+            return;
+        }
+        prefs = getSharedPreferences("agentdock", MODE_PRIVATE);
+        try {
+            accounts = new JSONArray(prefs.getString("accounts", "[]"));
+        } catch (JSONException e) {
+            accounts = new JSONArray();
+        }
+        active = prefs.getString("active", "");
+        deletePendingProfiles();
+        museScript = readAsset("muse.js");
+        buildUi();
+        if (accounts.length() == 0) addAccount();
+        else select(find(active) != null ? active : accounts.optJSONObject(0).optString("id"));
+    }
+
+    /* ---------- 介面 ---------- */
+    private void buildUi() {
+        FrameLayout root = new FrameLayout(this);
+        root.setBackgroundColor(Color.WHITE);
+
+        LinearLayout main = column();
+        LinearLayout bar = row();
+        bar.addView(button("☰", v -> showDrawer(true)));
+        title = text("AgentDock", 16, Color.BLACK);
+        title.setSingleLine();
+        title.setEllipsize(TextUtils.TruncateAt.END);
+        bar.addView(title, new LinearLayout.LayoutParams(0, -2, 1));
+        bar.addView(button("←", v -> { WebView w = views.get(active); if (w != null && w.canGoBack()) w.goBack(); }));
+        bar.addView(button("⟳", v -> { WebView w = views.get(active); if (w != null) w.reload(); }));
+        bar.addView(button("⚙", v -> accountMenu()));
+        main.addView(bar, new LinearLayout.LayoutParams(-1, -2));
+
+        // 網址列：郵件裡的登入連結要貼在這裡開啟，才會登入到目前這個帳號
+        urlBar = new EditText(this);
+        urlBar.setSingleLine();
+        urlBar.setTextSize(13);
+        urlBar.setTextColor(Color.BLACK);
+        urlBar.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
+        urlBar.setImeOptions(EditorInfo.IME_ACTION_GO);
+        urlBar.setSelectAllOnFocus(true);
+        urlBar.setOnEditorActionListener((v, action, ev) -> {
+            WebView w = views.get(active);
+            String u = urlBar.getText().toString().trim();
+            if (w != null && !u.isEmpty()) w.loadUrl(u.matches("(?i)^https?://.*") ? u : "https://" + u);
+            urlBar.clearFocus();
+            return true;
+        });
+        main.addView(urlBar, new LinearLayout.LayoutParams(-1, -2));
+
+        stage = new FrameLayout(this);
+        main.addView(stage, new LinearLayout.LayoutParams(-1, 0, 1));
+        root.addView(main);
+
+        shade = new View(this);
+        shade.setBackgroundColor(0x88000000);
+        shade.setOnClickListener(v -> showDrawer(false));
+        root.addView(shade);
+
+        drawer = column();
+        drawer.setBackgroundColor(Color.WHITE);
+        drawer.setClickable(true);
+        drawer.setPadding(dp(12), dp(12), dp(12), dp(12));
+        drawer.addView(text("By 邱少華 & Claude & Muse", 11, Color.GRAY));
+        drawer.addView(text("AgentDock", 22, Color.BLACK));
+        drawer.addView(button("額度", v -> queryQuota()));
+        ScrollView scroll = new ScrollView(this);
+        list = column();
+        scroll.addView(list);
+        drawer.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1));
+        drawer.addView(button("＋ 新增帳號", v -> addAccount()), new LinearLayout.LayoutParams(-1, -2));
+        root.addView(drawer, new FrameLayout.LayoutParams(dp(300), -1, Gravity.START));
+
+        setContentView(root);
+        showDrawer(false);
+    }
+
+    private void showDrawer(boolean show) {
+        int v = show ? View.VISIBLE : View.GONE;
+        drawer.setVisibility(v);
+        shade.setVisibility(v);
+        if (show) renderList();
+    }
+
+    private void renderList() {
+        list.removeAllViews();
+        for (int i = 0; i < accounts.length(); i++) {
+            JSONObject a = accounts.optJSONObject(i);
+            String id = a.optString("id");
+
+            LinearLayout item = column();
+            item.setPadding(dp(8), dp(10), dp(8), dp(10));
+            if (id.equals(active)) item.setBackgroundColor(0x222563EB);
+
+            LinearLayout head = row();
+            head.addView(avatar(a), new LinearLayout.LayoutParams(dp(48), dp(48)));
+            LinearLayout names = column();
+            names.setPadding(dp(10), 0, 0, 0);
+            names.addView(text(a.optString("name"), 15, Color.BLACK));
+            names.addView(text(a.optString("email", "muse.ai"), 11, Color.GRAY));
+            head.addView(names);
+            item.addView(head);
+            addQuota(item, a, id);
+
+            item.setOnClickListener(v -> { select(id); showDrawer(false); });
+            list.addView(item);
+        }
+    }
+
+    private View avatar(JSONObject a) {
+        String data = a.optString("avatar");
+        if (data.startsWith("data:")) {
+            try {
+                byte[] b = Base64.decode(data.substring(data.indexOf(',') + 1), Base64.DEFAULT);
+                Bitmap bmp = BitmapFactory.decodeByteArray(b, 0, b.length);
+                if (bmp != null) {
+                    ImageView img = new ImageView(this);
+                    img.setImageBitmap(bmp);
+                    img.setScaleType(ImageView.ScaleType.CENTER_CROP);
+                    img.setBackground(circle(Color.LTGRAY));
+                    img.setClipToOutline(true);
+                    return img;
+                }
+            } catch (IllegalArgumentException ignored) { }
+        }
+        String n = a.optString("name", "?");
+        TextView t = text(n.isEmpty() ? "?" : n.substring(0, n.offsetByCodePoints(0, 1)), 20, Color.WHITE);
+        t.setGravity(Gravity.CENTER);
+        t.setBackground(circle(ACCENT));
+        return t;
+    }
+
+    private void addQuota(LinearLayout item, JSONObject a, String id) {
+        if (waitingQuota.contains(id)) {
+            item.addView(text("查詢中…", 12, Color.GRAY));
+            return;
+        }
+        JSONObject q = a.optJSONObject("quota");
+        if (q == null) {
+            item.addView(text("按上方「額度」查詢", 12, Color.GRAY));
+            return;
+        }
+        String at = new SimpleDateFormat("MM/dd HH:mm", Locale.TAIWAN).format(new Date(q.optLong("at")));
+        if (!q.optBoolean("ok")) {
+            item.addView(text(q.optString("error") + "（" + at + "）", 12, Color.GRAY));
+            return;
+        }
+        for (String key : new String[] {"plan", "extra"}) {
+            JSONObject d = q.optJSONObject(key);
+            if (d == null) continue;
+            String value = d.isNull("used") ? d.optString("value") : "剩餘 " + (100 - d.optInt("used")) + "%";
+            item.addView(text(d.optString("label") + "　" + value, 13, Color.BLACK));
+            if (!d.isNull("sub")) item.addView(text(d.optString("sub"), 11, Color.GRAY));
+        }
+        item.addView(text(at + " 更新", 10, Color.GRAY));
+    }
+
+    /* ---------- 帳號 ---------- */
+    private JSONObject find(String id) {
+        for (int i = 0; i < accounts.length(); i++) {
+            JSONObject a = accounts.optJSONObject(i);
+            if (a.optString("id").equals(id)) return a;
+        }
+        return null;
+    }
+
+    private void save() {
+        prefs.edit().putString("accounts", accounts.toString()).putString("active", active).apply();
+    }
+
+    private void addAccount() {
+        String id = Long.toString(System.currentTimeMillis(), 36);
+        try {
+            accounts.put(new JSONObject().put("id", id).put("name", "Muse " + (accounts.length() + 1)).put("nameAuto", true));
+        } catch (JSONException e) {
+            throw new IllegalStateException(e);
+        }
+        select(id);
+        showDrawer(false);
+    }
+
+    private void select(String id) {
+        active = id;
+        save();
+        WebView current = ensureView(id);
+        for (WebView w : views.values()) w.setVisibility(w == current ? View.VISIBLE : View.INVISIBLE);
+        title.setText(find(id).optString("name"));
+        urlBar.setText(current.getUrl() == null ? HOME : current.getUrl());
+    }
+
+    private void accountMenu() {
+        if (find(active) == null) return;
+        new AlertDialog.Builder(this)
+                .setItems(new String[] {"改名", "刪除帳號"}, (d, which) -> {
+                    if (which == 0) rename();
+                    else confirmDelete();
+                })
+                .show();
+    }
+
+    private void rename() {
+        JSONObject a = find(active);
+        EditText input = new EditText(this);
+        input.setText(a.optString("name"));
+        new AlertDialog.Builder(this).setTitle("改名（留空＝自動）").setView(input)
+                .setNegativeButton("取消", null)
+                .setPositiveButton("儲存", (d, w) -> {
+                    String n = input.getText().toString().trim();
+                    try {
+                        a.put("nameAuto", n.isEmpty());
+                        if (!n.isEmpty()) a.put("name", n);
+                    } catch (JSONException ignored) { }
+                    save();
+                    title.setText(a.optString("name"));
+                })
+                .show();
+    }
+
+    private void confirmDelete() {
+        String id = active;
+        new AlertDialog.Builder(this)
+                .setMessage("刪除「" + find(id).optString("name") + "」？本程式裡的登入狀態會被清除。")
+                .setNegativeButton("取消", null)
+                .setPositiveButton("刪除", (d, w) -> delete(id))
+                .show();
+    }
+
+    private void delete(String id) {
+        WebView w = ensureView(id);
+        Profile p = WebViewCompat.getProfile(w);
+        p.getCookieManager().removeAllCookies(null);
+        p.getCookieManager().flush();
+        p.getWebStorage().deleteAllData();
+        w.clearCache(true);
+        destroyView(id);
+        for (int i = 0; i < accounts.length(); i++) {
+            if (accounts.optJSONObject(i).optString("id").equals(id)) { accounts.remove(i); break; }
+        }
+        // 本次執行中用過的 Profile 不能立刻刪除，下次啟動時再刪
+        Set<String> pending = new HashSet<>(prefs.getStringSet("pending", Collections.emptySet()));
+        pending.add("acct-" + id);
+        prefs.edit().putStringSet("pending", pending).apply();
+        active = "";
+        save();
+        if (accounts.length() == 0) addAccount();
+        else select(accounts.optJSONObject(0).optString("id"));
+    }
+
+    private void deletePendingProfiles() {
+        for (String name : prefs.getStringSet("pending", Collections.emptySet())) {
+            try { ProfileStore.getInstance().deleteProfile(name); } catch (IllegalStateException ignored) { }
+        }
+        prefs.edit().remove("pending").apply();
+    }
+
+    /* ---------- 帳號頁面 ---------- */
+    @SuppressLint("SetJavaScriptEnabled")
+    private WebView ensureView(String id) {
+        WebView existing = views.get(id);
+        if (existing != null) return existing;
+        WebView w = new WebView(this);
+        WebViewCompat.setProfile(w, "acct-" + id); // 必須在任何其他操作之前
+        CookieManager cookies = WebViewCompat.getProfile(w).getCookieManager();
+        cookies.setAcceptCookie(true);
+        cookies.setAcceptThirdPartyCookies(w, true);
+
+        WebSettings s = w.getSettings();
+        s.setJavaScriptEnabled(true);
+        s.setDomStorageEnabled(true);
+        s.setAllowFileAccess(false);
+        s.setUserAgentString(s.getUserAgentString().replace("; wv", "").replace("Version/4.0 ", ""));
+
+        // 只有 muse.ai 的頁面能把資料傳回程式
+        WebViewCompat.addWebMessageListener(w, "agentdockBridge", Collections.singleton(HOME),
+                (view, message, origin, isMainFrame, reply) -> {
+                    if (isMainFrame) onMessage(id, message.getData());
+                });
+
+        w.setWebViewClient(new WebViewClient() {
+            @Override
+            public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest req) {
+                Uri u = req.getUrl();
+                if ("http".equals(u.getScheme()) || "https".equals(u.getScheme())) return false;
+                if (req.hasGesture() && !"intent".equals(u.getScheme())) open(new Intent(Intent.ACTION_VIEW, u));
+                return true;
+            }
+
+            @Override
+            public void doUpdateVisitedHistory(WebView view, String url, boolean reload) {
+                if (id.equals(active) && !urlBar.hasFocus()) urlBar.setText(url);
+            }
+
+            @Override
+            public void onPageFinished(WebView view, String url) {
+                if (!isMuse(url)) return;
+                loaded.add(id);
+                view.postDelayed(() -> {
+                    if (views.get(id) != view) return;
+                    run(view, "identity");
+                    if (waitingQuota.contains(id)) run(view, "quota");
+                }, 3500);
+            }
+
+            @Override
+            public boolean onRenderProcessGone(WebView view, RenderProcessGoneDetail detail) {
+                destroyView(id);
+                if (id.equals(active)) stage.post(() -> select(id));
+                return true;
+            }
+        });
+        w.setWebChromeClient(new WebChromeClient() {
+            @Override
+            public boolean onShowFileChooser(WebView view, ValueCallback<Uri[]> callback, FileChooserParams params) {
+                if (fileCallback != null) fileCallback.onReceiveValue(null);
+                fileCallback = callback;
+                try {
+                    startActivityForResult(params.createIntent(), PICK_FILE);
+                } catch (ActivityNotFoundException e) {
+                    fileCallback = null;
+                    return false;
+                }
+                return true;
+            }
+        });
+        w.setDownloadListener((url, ua, disposition, mime, length) -> {
+            if (!url.startsWith("http")) { toast("這種下載方式暫不支援"); return; }
+            DownloadManager.Request r = new DownloadManager.Request(Uri.parse(url));
+            String cookie = cookies.getCookie(url);
+            if (cookie != null) r.addRequestHeader("Cookie", cookie);
+            r.addRequestHeader("User-Agent", ua);
+            r.setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED);
+            try {
+                r.setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, URLUtil.guessFileName(url, disposition, mime));
+                ((DownloadManager) getSystemService(Context.DOWNLOAD_SERVICE)).enqueue(r);
+                toast("開始下載");
+            } catch (RuntimeException e) {
+                toast("下載失敗：" + e.getMessage());
+            }
+        });
+
+        stage.addView(w, new FrameLayout.LayoutParams(-1, -1));
+        views.put(id, w);
+        w.loadUrl(HOME);
+        return w;
+    }
+
+    private void destroyView(String id) {
+        WebView w = views.remove(id);
+        loaded.remove(id);
+        if (w == null) return;
+        ((ViewGroup) w.getParent()).removeView(w);
+        w.destroy();
+    }
+
+    private static boolean isMuse(String url) {
+        if (url == null) return false;
+        Uri u = Uri.parse(url);
+        return "https".equals(u.getScheme()) && "muse.ai".equals(u.getHost());
+    }
+
+    private void run(WebView w, String method) {
+        if (isMuse(w.getUrl())) w.evaluateJavascript(museScript + "\nwindow.__agentdock." + method + "();", null);
+    }
+
+    /* ---------- 額度：只有按下「額度」才會查詢 ---------- */
+    private void queryQuota() {
+        for (int i = 0; i < accounts.length(); i++) {
+            String id = accounts.optJSONObject(i).optString("id");
+            waitingQuota.add(id);
+            WebView w = views.get(id);
+            if (w == null) {
+                ensureView(id).setVisibility(View.INVISIBLE); // 載入完成後查詢
+            } else if (loaded.contains(id) && isMuse(w.getUrl())) {
+                run(w, "quota");
+            } else {
+                w.loadUrl(HOME);
+            }
+            stage.postDelayed(() -> {
+                if (waitingQuota.contains(id)) setQuota(id, failure("查詢逾時，請開啟該帳號確認已登入"));
+            }, 45000);
+        }
+        renderList();
+    }
+
+    private static JSONObject failure(String message) {
+        try {
+            return new JSONObject().put("ok", false).put("error", message);
+        } catch (JSONException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    private void setQuota(String id, JSONObject quota) {
+        waitingQuota.remove(id);
+        JSONObject a = find(id);
+        if (a == null) return;
+        try {
+            a.put("quota", quota.put("at", System.currentTimeMillis()));
+        } catch (JSONException ignored) { }
+        save();
+        renderList();
+    }
+
+    private void onMessage(String id, String json) {
+        JSONObject a = find(id);
+        if (a == null || json == null) return;
+        try {
+            JSONObject m = new JSONObject(json);
+            JSONObject data = m.getJSONObject("data");
+            if ("quota".equals(m.optString("type"))) {
+                if (waitingQuota.contains(id)) setQuota(id, data);
+                return;
+            }
+            String name = data.optString("name");
+            String email = data.optString("email");
+            String avatar = data.optString("avatar");
+            if (!email.isEmpty()) a.put("email", email);
+            if (a.optBoolean("nameAuto") && !(name + email).isEmpty()) a.put("name", name.isEmpty() ? email : name);
+            if (!avatar.isEmpty()) a.put("avatar", avatar);
+            else if (data.optString("avatarSrc").startsWith("https://")) fetchAvatar(id, data.optString("avatarSrc"));
+            save();
+            if (id.equals(active)) title.setText(a.optString("name"));
+            if (drawer.getVisibility() == View.VISIBLE) renderList();
+        } catch (JSONException ignored) { }
+    }
+
+    /** 頭像常被跨域擋住頁面內 fetch，改由程式用該帳號的 Cookie 下載。 */
+    private void fetchAvatar(String id, String src) {
+        WebView w = views.get(id);
+        if (w == null) return;
+        String cookie = WebViewCompat.getProfile(w).getCookieManager().getCookie(src);
+        new Thread(() -> {
+            try {
+                HttpURLConnection c = (HttpURLConnection) new URL(src).openConnection();
+                c.setInstanceFollowRedirects(false); // 避免 Cookie 被帶到別的網域
+                c.setConnectTimeout(10000);
+                c.setReadTimeout(10000);
+                if (cookie != null) c.setRequestProperty("Cookie", cookie);
+                if (c.getResponseCode() != 200) return;
+                byte[] bytes;
+                try (InputStream in = c.getInputStream()) { bytes = readAll(in, 2 * 1024 * 1024); }
+                Bitmap bmp = BitmapFactory.decodeByteArray(bytes, 0, bytes.length);
+                if (bmp == null) return;
+                ByteArrayOutputStream out = new ByteArrayOutputStream();
+                Bitmap.createScaledBitmap(bmp, 192, 192, true).compress(Bitmap.CompressFormat.PNG, 100, out);
+                String data = "data:image/png;base64," + Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP);
+                runOnUiThread(() -> {
+                    JSONObject a = find(id);
+                    if (a == null) return;
+                    try { a.put("avatar", data); } catch (JSONException ignored) { }
+                    save();
+                    if (drawer.getVisibility() == View.VISIBLE) renderList();
+                });
+            } catch (IOException ignored) { }
+        }).start();
+    }
+
+    /* ---------- 系統事件 ---------- */
+    @Override
+    protected void onActivityResult(int request, int result, Intent data) {
+        if (request != PICK_FILE || fileCallback == null) return;
+        fileCallback.onReceiveValue(WebChromeClient.FileChooserParams.parseResult(result, data));
+        fileCallback = null;
+    }
+
+    @Override
+    public void onBackPressed() {
+        WebView w = views.get(active);
+        if (drawer != null && drawer.getVisibility() == View.VISIBLE) showDrawer(false);
+        else if (w != null && w.canGoBack()) w.goBack();
+        else moveTaskToBack(true);
+    }
+
+    @Override
+    protected void onPause() {
+        for (WebView w : views.values()) WebViewCompat.getProfile(w).getCookieManager().flush();
+        super.onPause();
+    }
+
+    @Override
+    protected void onDestroy() {
+        for (String id : views.keySet().toArray(new String[0])) destroyView(id);
+        super.onDestroy();
+    }
+
+    /* ---------- 小工具 ---------- */
+    private void open(Intent i) {
+        try { startActivity(i); } catch (ActivityNotFoundException | SecurityException e) { toast("找不到可開啟的應用程式"); }
+    }
+
+    private String readAsset(String name) {
+        try (InputStream in = getAssets().open(name)) {
+            return new String(readAll(in, 1024 * 1024), StandardCharsets.UTF_8);
+        } catch (IOException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    private static byte[] readAll(InputStream in, int max) throws IOException {
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        byte[] buf = new byte[8192];
+        for (int n; (n = in.read(buf)) > 0; ) {
+            out.write(buf, 0, n);
+            if (out.size() > max) throw new IOException("too large");
+        }
+        return out.toByteArray();
+    }
+
+    private int dp(int v) { return Math.round(v * getResources().getDisplayMetrics().density); }
+
+    private void toast(String s) { Toast.makeText(this, s, Toast.LENGTH_SHORT).show(); }
+
+    private LinearLayout column() {
+        LinearLayout l = new LinearLayout(this);
+        l.setOrientation(LinearLayout.VERTICAL);
+        return l;
+    }
+
+    private LinearLayout row() {
+        LinearLayout l = new LinearLayout(this);
+        l.setGravity(Gravity.CENTER_VERTICAL);
+        return l;
+    }
+
+    private TextView text(String s, int sp, int color) {
+        TextView t = new TextView(this);
+        t.setText(s);
+        t.setTextSize(sp);
+        t.setTextColor(color);
+        return t;
+    }
+
+    private Button button(String s, View.OnClickListener click) {
+        Button b = new Button(this);
+        b.setText(s);
+        b.setAllCaps(false);
+        b.setMinWidth(dp(44));
+        b.setMinimumWidth(dp(44));
+        b.setOnClickListener(click);
+        return b;
+    }
+
+    private GradientDrawable circle(int color) {
+        GradientDrawable d = new GradientDrawable();
+        d.setShape(GradientDrawable.OVAL);
+        d.setColor(color);
+        return d;
+    }
+}

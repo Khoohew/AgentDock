@@ -15,9 +15,24 @@
 
 目前支援的站點：**Muse**（muse.ai）。其他網站可用「自訂」網址新增，只是不會顯示額度。
 
-## 使用（Windows，免安裝 Node）
+## 下載
 
-1. 到本倉庫按 **Code → Download ZIP**，完整解壓到一個資料夾（路徑建議用英文，例如 `D:\AgentDock`）
+到 [Releases](https://github.com/Khoohew/AgentDock/releases/latest) 下載需要的那一個：
+
+- **電腦版**：`AgentDock-PC.zip`（原始碼在 `pc/`）
+- **安卓版**：`AgentDock-Android.apk`（原始碼在 `android/`）
+
+## 安卓版
+
+- 需要 Android 8 以上，且「Android System WebView」版本支援多配置文件（不支援時會提示更新）
+- 安裝 APK 時請允許「安裝不明來源應用程式」
+- 郵件裡若是登入**連結**而非驗證碼：長按複製連結，貼到本程式上方網址列開啟
+- 與電腦版不同：沒有每帳號代理（跟隨系統網路／VPN）
+- 目前為測試版：每次新版本的簽章不同，**更新前需先解除安裝舊版，帳號要重新登入**
+
+## 電腦版使用（Windows，免安裝 Node）
+
+1. 下載 `AgentDock-PC.zip`，完整解壓到一個資料夾（路徑建議用英文，例如 `D:\AgentDock`）
 2. 雙擊 **`start.bat`**
    - 第一次會自動下載 Electron 執行環境（約 160 MB），並校驗官方 SHA-256，之後都是直接開啟
 3. 若 Windows 顯示「已保護你的電腦」，點「更多資訊」→「仍要執行」（程式沒有程式碼簽章，屬正常提示）
@@ -29,7 +44,7 @@
 ## 從原始碼執行（需要 Node.js 18+）
 
 ```bash
-cd app
+cd pc/app
 npm install
 npm start
 ```
