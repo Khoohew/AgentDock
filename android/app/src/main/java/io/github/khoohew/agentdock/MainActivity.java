@@ -20,6 +20,7 @@ import android.os.Environment;
 import android.text.InputType;
 import android.text.TextUtils;
 import android.util.Base64;
+import android.view.DragEvent;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
@@ -147,14 +148,15 @@ public class MainActivity extends Activity {
 
         main = column();
         LinearLayout bar = row();
-        bar.addView(button("☰", v -> showDrawer(true)));
+        bar.addView(button("☰", v -> showDrawer(true)), barButton());
         title = text("AgentDock", 16, Color.BLACK);
         title.setSingleLine();
+        title.setPadding(dp(8), 0, dp(8), 0);
         title.setEllipsize(TextUtils.TruncateAt.END);
         bar.addView(title, new LinearLayout.LayoutParams(0, -2, 1));
-        bar.addView(button("⟳", v -> { WebView w = views.get(active); if (w != null) w.reload(); }));
-        bar.addView(button("⚙", v -> accountMenu()));
-        main.addView(bar, new LinearLayout.LayoutParams(-1, dp(36))); // 上一頁用系統返回手勢
+        bar.addView(button("⟳", v -> { WebView w = views.get(active); if (w != null) w.reload(); }), barButton());
+        bar.addView(button("⚙", v -> accountMenu()), barButton());
+        main.addView(bar, new LinearLayout.LayoutParams(-1, dp(42))); // 上一頁用系統返回手勢
 
         // 網址列：郵件裡的登入連結要貼在這裡開啟，才會登入到目前這個帳號
         urlBar = new EditText(this);
@@ -231,8 +233,40 @@ public class MainActivity extends Activity {
             addQuota(item, a, id);
 
             item.setOnClickListener(v -> { select(id); showDrawer(false); });
+            // 長按後上下拖動可排序
+            item.setOnLongClickListener(v -> v.startDragAndDrop(null, new View.DragShadowBuilder(v), id, 0));
+            item.setOnDragListener(this::onDragAccount);
             list.addView(item);
         }
+    }
+
+    private boolean onDragAccount(View target, DragEvent e) {
+        if (!(e.getLocalState() instanceof String)) return false;
+        if (e.getAction() == DragEvent.ACTION_DRAG_LOCATION) {
+            // 拖到清單上下邊緣時自動捲動
+            ScrollView scroll = (ScrollView) list.getParent();
+            float y = target.getTop() + e.getY() - scroll.getScrollY();
+            if (y < dp(48)) scroll.scrollBy(0, -dp(10));
+            else if (y > scroll.getHeight() - dp(48)) scroll.scrollBy(0, dp(10));
+        } else if (e.getAction() == DragEvent.ACTION_DROP) {
+            moveAccount((String) e.getLocalState(), list.indexOfChild(target));
+        }
+        return true;
+    }
+
+    private void moveAccount(String id, int to) {
+        List<JSONObject> order = new ArrayList<>();
+        JSONObject moved = null;
+        for (int i = 0; i < accounts.length(); i++) {
+            JSONObject a = accounts.optJSONObject(i);
+            if (a.optString("id").equals(id)) moved = a;
+            else order.add(a);
+        }
+        if (moved == null || to < 0) return;
+        order.add(Math.min(to, order.size()), moved);
+        accounts = new JSONArray(order);
+        save();
+        list.post(this::renderList); // 等拖放事件處理完再重畫
     }
 
     private View avatar(JSONObject a) {
@@ -740,6 +774,12 @@ public class MainActivity extends Activity {
     private LinearLayout.LayoutParams barLayout() {
         LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(-1, dp(4));
         p.setMargins(0, dp(2), 0, dp(2));
+        return p;
+    }
+
+    private LinearLayout.LayoutParams barButton() {
+        LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(-2, -1);
+        p.setMargins(dp(3), dp(3), dp(3), dp(3));
         return p;
     }
 
