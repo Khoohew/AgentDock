@@ -10,16 +10,13 @@ android {
         versionCode Integer.parseInt(System.getenv("GITHUB_RUN_NUMBER") ?: "1")
         versionName "0.1." + (System.getenv("GITHUB_RUN_NUMBER") ?: "0")
     }
-    // 固定簽章：金鑰放在 GitHub Secrets，不進倉庫（密碼不是機密，金鑰檔才是）
-    def keystore = System.getenv("KEYSTORE_FILE")
-    if (keystore) {
-        signingConfigs {
-            debug {
-                storeFile file(keystore)
-                storePassword "agentdock"
-                keyAlias "agentdock"
-                keyPassword "agentdock"
-            }
+    // 固定簽章：金鑰直接放在倉庫裡，任何一次打包都能覆蓋安裝舊版
+    signingConfigs {
+        debug {
+            storeFile file("agentdock-signing.p12")
+            storePassword "agentdock"
+            keyAlias "agentdock"
+            keyPassword "agentdock"
         }
     }
     compileOptions {

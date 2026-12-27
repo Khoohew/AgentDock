@@ -13,8 +13,10 @@ import android.content.res.Configuration;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
 import android.graphics.Color;
+import android.graphics.ImageDecoder;
 import android.graphics.drawable.GradientDrawable;
 import android.net.Uri;
+import android.os.Build;
 import android.os.Bundle;
 import android.os.Environment;
 import android.text.InputType;
@@ -73,6 +75,7 @@ import java.util.Set;
 public class MainActivity extends Activity {
     private static final String HOME = "https://muse.ai";
     private static final int PICK_FILE = 1;
+    private static final int PICK_AVATAR = 2;
     private static final int ACCENT = 0xFF2563EB;
 
     private SharedPreferences prefs;
@@ -269,6 +272,53 @@ public class MainActivity extends Activity {
         list.post(this::renderList); // 等拖放事件處理完再重畫
     }
 
+    private void chooseAvatar() {
+        prefs.edit().putString("avatarFor", active).apply();
+        Intent i = new Intent(Intent.ACTION_GET_CONTENT);
+        i.addCategory(Intent.CATEGORY_OPENABLE);
+        i.setType("image/*");
+        try {
+            startActivityForResult(i, PICK_AVATAR);
+        } catch (ActivityNotFoundException e) {
+            toast("找不到可開啟的應用程式");
+        }
+    }
+
+    /** 置中裁成正方形，縮小後存起來。 */
+    private void setAvatar(Uri uri) {
+        JSONObject a = find(prefs.getString("avatarFor", ""));
+        if (a == null) return;
+        try {
+            Bitmap bmp = readImage(uri);
+            if (bmp == null) { toast("讀不到這張圖片"); return; }
+            int side = Math.min(bmp.getWidth(), bmp.getHeight());
+            Bitmap square = Bitmap.createBitmap(bmp, (bmp.getWidth() - side) / 2, (bmp.getHeight() - side) / 2, side, side);
+            ByteArrayOutputStream out = new ByteArrayOutputStream();
+            Bitmap.createScaledBitmap(square, 192, 192, true).compress(Bitmap.CompressFormat.PNG, 100, out);
+            a.put("avatar", "data:image/png;base64," + Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP));
+            save();
+            if (drawer.getVisibility() == View.VISIBLE) renderList();
+            toast("頭像已更新");
+        } catch (IOException | JSONException | RuntimeException e) {
+            toast("讀不到這張圖片");
+        }
+    }
+
+    private Bitmap readImage(Uri uri) throws IOException {
+        if (Build.VERSION.SDK_INT >= 28) { // 會自動處理照片方向
+            return ImageDecoder.decodeBitmap(ImageDecoder.createSource(getContentResolver(), uri), (d, info, src) -> {
+                d.setAllocator(ImageDecoder.ALLOCATOR_SOFTWARE);
+                int longest = Math.max(info.getSize().getWidth(), info.getSize().getHeight());
+                d.setTargetSampleSize(Math.max(1, longest / 768));
+            });
+        }
+        BitmapFactory.Options o = new BitmapFactory.Options();
+        o.inSampleSize = 4;
+        try (InputStream in = getContentResolver().openInputStream(uri)) {
+            return BitmapFactory.decodeStream(in, null, o);
+        }
+    }
+
     private View avatar(JSONObject a) {
         String data = a.optString("avatar");
         if (data.startsWith("data:")) {
@@ -335,7 +385,7 @@ public class MainActivity extends Activity {
     private void addAccount() {
         String id = Long.toString(System.currentTimeMillis(), 36);
         try {
-            accounts.put(new JSONObject().put("id", id).put("name", "Muse " + (accounts.length() + 1)).put("nameAuto", true));
+            accounts.put(new JSONObject().put("id", id).put("name", "Muse " + (accounts.length() + 1)));
         } catch (JSONException e) {
             throw new IllegalStateException(e);
         }
@@ -357,10 +407,11 @@ public class MainActivity extends Activity {
     private void accountMenu() {
         if (find(active) == null) return;
         dialog()
-                .setItems(new String[] {"改名", "重新讀取名稱和頭像", "開啟網址／貼上登入連結", "刪除帳號"}, (d, which) -> {
+                .setItems(new String[] {"改名", "從相簿選頭像", "從 Muse 讀取名稱和頭像", "開啟網址／貼上登入連結", "刪除帳號"}, (d, which) -> {
                     if (which == 0) rename();
-                    else if (which == 1) { startProbe(active); toast("讀取中，約需 10 秒"); }
-                    else if (which == 2) { urlBar.setVisibility(View.VISIBLE); urlBar.requestFocus(); }
+                    else if (which == 1) chooseAvatar();
+                    else if (which == 2) { startProbe(active); toast("讀取中，最長約 30 秒"); }
+                    else if (which == 3) { urlBar.setVisibility(View.VISIBLE); urlBar.requestFocus(); }
                     else confirmDelete();
                 })
                 .show();
@@ -371,17 +422,16 @@ public class MainActivity extends Activity {
         AlertDialog.Builder builder = dialog();
         EditText input = new EditText(builder.getContext());
         input.setText(a.optString("name"));
-        builder.setTitle("改名（留空＝自動）").setView(input)
+        builder.setTitle("改名").setView(input)
                 .setNegativeButton("取消", null)
                 .setPositiveButton("儲存", (d, w) -> {
                     String n = input.getText().toString().trim();
+                    if (n.isEmpty()) return;
                     try {
-                        a.put("nameAuto", n.isEmpty());
-                        if (!n.isEmpty()) a.put("name", n);
+                        a.put("name", n);
                     } catch (JSONException ignored) { }
                     save();
                     title.setText(a.optString("name"));
-                    if (n.isEmpty()) startProbe(a.optString("id"));
                 })
                 .show();
     }
@@ -468,15 +518,7 @@ public class MainActivity extends Activity {
                 loaded.add(id);
                 view.evaluateJavascript(THEME_WATCHER, null);
                 view.postDelayed(() -> {
-                    if (views.get(id) != view) return;
-                    JSONObject a = find(id);
-                    // 背景讀取很耗效能，每個帳號只自動做一次；之後由 ⚙ 選單手動重讀
-                    if (a != null && !a.has("avatar") && !a.optBoolean("probed")) {
-                        try { a.put("probed", true); } catch (JSONException ignored) { }
-                        save();
-                        startProbe(id);
-                    }
-                    if (waitingQuota.contains(id)) run(view, "quota");
+                    if (views.get(id) == view && waitingQuota.contains(id)) run(view, "quota");
                 }, 3500);
             }
 
@@ -599,11 +641,14 @@ public class MainActivity extends Activity {
             String email = data.optString("email");
             String avatar = data.optString("avatar");
             if (!email.isEmpty()) a.put("email", email);
-            if (a.optBoolean("nameAuto") && !(name + email).isEmpty()) a.put("name", name.isEmpty() ? email : name);
+            if (!(name + email).isEmpty()) a.put("name", name.isEmpty() ? email : name);
             if (!avatar.isEmpty()) a.put("avatar", avatar);
             else if (data.optString("avatarSrc").startsWith("https://")) fetchAvatar(id, data.optString("avatarSrc"));
             save();
-            if (!name.isEmpty() && (!avatar.isEmpty() || !data.optString("avatarSrc").isEmpty())) stopProbe(id);
+            if (!name.isEmpty() && (!avatar.isEmpty() || !data.optString("avatarSrc").isEmpty())) {
+                stopProbe(id);
+                toast("已讀取名稱和頭像");
+            }
             if (id.equals(active)) title.setText(a.optString("name"));
             if (drawer.getVisibility() == View.VISIBLE) renderList();
         } catch (JSONException ignored) { }
@@ -643,6 +688,10 @@ public class MainActivity extends Activity {
     /* ---------- 系統事件 ---------- */
     @Override
     protected void onActivityResult(int request, int result, Intent data) {
+        if (request == PICK_AVATAR) {
+            if (result == RESULT_OK && data != null && data.getData() != null) setAvatar(data.getData());
+            return;
+        }
         if (request != PICK_FILE || fileCallback == null) return;
         Uri[] picked = pickedFiles(result, data);
         fileCallback.onReceiveValue(picked);
@@ -873,7 +922,11 @@ public class MainActivity extends Activity {
         for (int i = 1; i <= 5; i++) {
             stage.postDelayed(() -> { if (probes.get(id) == w) run(w, "identity"); }, i * 5000L);
         }
-        stage.postDelayed(() -> { if (probes.get(id) == w) stopProbe(id); }, 30000);
+        stage.postDelayed(() -> {
+            if (probes.get(id) != w) return;
+            stopProbe(id);
+            toast("沒有讀到完整資料，可用「改名」「從相簿選頭像」手動設定");
+        }, 30000);
     }
 
     private void stopProbe(String id) {
