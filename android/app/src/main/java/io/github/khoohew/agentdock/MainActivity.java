@@ -470,7 +470,12 @@ public class MainActivity extends Activity {
                 view.postDelayed(() -> {
                     if (views.get(id) != view) return;
                     JSONObject a = find(id);
-                    if (a != null && !a.has("avatar")) startProbe(id);
+                    // 背景讀取很耗效能，每個帳號只自動做一次；之後由 ⚙ 選單手動重讀
+                    if (a != null && !a.has("avatar") && !a.optBoolean("probed")) {
+                        try { a.put("probed", true); } catch (JSONException ignored) { }
+                        save();
+                        startProbe(id);
+                    }
                     if (waitingQuota.contains(id)) run(view, "quota");
                 }, 3500);
             }
