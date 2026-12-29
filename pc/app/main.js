@@ -72,10 +72,12 @@ app.on('web-contents-created', (_e, c) => {
     webPreferences.nodeIntegration = false;
     webPreferences.contextIsolation = true;
   });
-  // 帳號頁面裡的彈出視窗（例如 OAuth 登入）允許，沿用同一個帳號容器
-  if (c.getType() === 'webview') {
-    c.setWindowOpenHandler(({ url }) => (/^https?:/i.test(url) ? { action: 'allow' } : { action: 'deny' }));
-  }
+  // 帳號頁面裡的彈出視窗（例如 OAuth 登入）允許，沿用同一個帳號容器。
+  // 很多網站會先開空白視窗（about:blank）再跳到授權頁，擋掉的話網頁會提示「請允許彈出視窗」。
+  // 主視窗之後在 createWindow 裡會改成一律拒絕。
+  c.setWindowOpenHandler(({ url }) => (/^(https?:|about:blank)/i.test(url) || url === ''
+    ? { action: 'allow', overrideBrowserWindowOptions: { width: 520, height: 700, autoHideMenuBar: true } }
+    : { action: 'deny' }));
 });
 
 function createWindow() {
