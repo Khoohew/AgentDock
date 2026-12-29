@@ -19,6 +19,7 @@ import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Environment;
+import android.os.Message;
 import android.text.InputType;
 import android.text.TextUtils;
 import android.util.Base64;
@@ -102,6 +103,7 @@ public class MainActivity extends Activity {
 
     private final Map<String, Boolean> darkById = new HashMap<>();
     private final Map<String, WebView> probes = new HashMap<>();
+    private final List<WebView> popups = new ArrayList<>();
     private final List<TextView> buttons = new ArrayList<>();
     private boolean dark;
     private TextView brand;
@@ -398,6 +400,7 @@ public class MainActivity extends Activity {
         save();
         WebView current = ensureView(id);
         for (WebView w : views.values()) w.setVisibility(w == current ? View.VISIBLE : View.INVISIBLE);
+        for (WebView p : popups) p.setVisibility(id.equals(p.getTag()) ? View.VISIBLE : View.INVISIBLE);
         title.setText(find(id).optString("name"));
         urlBar.setText(current.getUrl() == null ? HOME : current.getUrl());
         Boolean d = darkById.get(id);
@@ -491,6 +494,8 @@ public class MainActivity extends Activity {
         s.setDomStorageEnabled(true);
         s.setAllowFileAccess(false);
         s.setUserAgentString(s.getUserAgentString().replace("; wv", "").replace("Version/4.0 ", ""));
+        s.setSupportMultipleWindows(true);
+        s.setJavaScriptCanOpenWindowsAutomatically(true); // 與電腦版一致：允許網頁自己開子視窗
 
         // 只有 muse.ai 的頁面能把資料傳回程式
         WebViewCompat.addWebMessageListener(w, "agentdockBridge", Collections.singleton(HOME),
@@ -502,7 +507,7 @@ public class MainActivity extends Activity {
             @Override
             public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest req) {
                 Uri u = req.getUrl();
-                if ("http".equals(u.getScheme()) || "https".equals(u.getScheme())) return false;
+                if (isPageScheme(u)) return false;
                 if (req.hasGesture() && !"intent".equals(u.getScheme())) open(new Intent(Intent.ACTION_VIEW, u));
                 return true;
             }
@@ -529,20 +534,7 @@ public class MainActivity extends Activity {
                 return true;
             }
         });
-        w.setWebChromeClient(new WebChromeClient() {
-            @Override
-            public boolean onShowFileChooser(WebView view, ValueCallback<Uri[]> callback, FileChooserParams params) {
-                if (fileCallback != null) fileCallback.onReceiveValue(null);
-                fileCallback = callback;
-                try {
-                    startActivityForResult(pickIntent(params), PICK_FILE);
-                } catch (ActivityNotFoundException e) {
-                    fileCallback = null;
-                    return false;
-                }
-                return true;
-            }
-        });
+        w.setWebChromeClient(chromeClient(id));
         w.setDownloadListener((url, ua, disposition, mime, length) -> {
             if (!url.startsWith("http")) { toast("這種下載方式暫不支援"); return; }
             DownloadManager.Request r = new DownloadManager.Request(Uri.parse(url));
@@ -565,7 +557,95 @@ public class MainActivity extends Activity {
         return w;
     }
 
+    private static boolean isPageScheme(Uri u) {
+        String s = u.getScheme();
+        return "http".equals(s) || "https".equals(s) || "about".equals(s) || "blob".equals(s) || "data".equals(s);
+    }
+
+    private WebChromeClient chromeClient(String id) {
+        return new WebChromeClient() {
+            @Override
+            public boolean onShowFileChooser(WebView view, ValueCallback<Uri[]> callback, FileChooserParams params) {
+                if (fileCallback != null) fileCallback.onReceiveValue(null);
+                fileCallback = callback;
+                try {
+                    startActivityForResult(pickIntent(params), PICK_FILE);
+                } catch (ActivityNotFoundException e) {
+                    fileCallback = null;
+                    return false;
+                }
+                return true;
+            }
+
+            @Override
+            public boolean onCreateWindow(WebView view, boolean isDialog, boolean isUserGesture, Message result) {
+                WebView popup = newPopup(id);
+                ((WebView.WebViewTransport) result.obj).setWebView(popup);
+                result.sendToTarget();
+                return true;
+            }
+
+            @Override
+            public void onCloseWindow(WebView window) {
+                closePopup(window);
+            }
+        };
+    }
+
+    /** 網頁開的子視窗：蓋在該帳號頁面上，用同一份登入資料，按返回關閉。 */
+    @SuppressLint("SetJavaScriptEnabled")
+    private WebView newPopup(String id) {
+        WebView w = new WebView(this);
+        WebViewCompat.setProfile(w, "acct-" + id);
+        WebViewCompat.getProfile(w).getCookieManager().setAcceptThirdPartyCookies(w, true);
+        WebSettings s = w.getSettings();
+        s.setJavaScriptEnabled(true);
+        s.setDomStorageEnabled(true);
+        s.setAllowFileAccess(false);
+        s.setUseWideViewPort(true);
+        s.setSupportMultipleWindows(true);
+        s.setJavaScriptCanOpenWindowsAutomatically(true);
+        s.setBuiltInZoomControls(true);
+        s.setDisplayZoomControls(false);
+        s.setUserAgentString(s.getUserAgentString().replace("; wv", "").replace("Version/4.0 ", ""));
+        w.setBackgroundColor(Color.WHITE);
+        w.setWebViewClient(new WebViewClient() {
+            @Override
+            public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest req) {
+                return !isPageScheme(req.getUrl());
+            }
+
+            @Override
+            public boolean onRenderProcessGone(WebView view, RenderProcessGoneDetail detail) {
+                closePopup(view);
+                return true;
+            }
+        });
+        w.setWebChromeClient(chromeClient(id));
+        w.setTag(id);
+        popups.add(w);
+        stage.addView(w, new FrameLayout.LayoutParams(-1, -1));
+        if (!id.equals(active)) w.setVisibility(View.INVISIBLE);
+        return w;
+    }
+
+    private void closePopup(WebView w) {
+        if (!popups.remove(w)) return;
+        stage.removeView(w);
+        stage.post(w::destroy); // 可能正從它自己的回呼裡呼叫
+    }
+
+    private WebView topPopup() {
+        for (int i = popups.size() - 1; i >= 0; i--) {
+            if (active.equals(popups.get(i).getTag())) return popups.get(i);
+        }
+        return null;
+    }
+
     private void destroyView(String id) {
+        for (WebView p : new ArrayList<>(popups)) {
+            if (id.equals(p.getTag())) closePopup(p);
+        }
         WebView w = views.remove(id);
         loaded.remove(id);
         if (w == null) return;
@@ -738,6 +818,11 @@ public class MainActivity extends Activity {
         WebView w = views.get(active);
         if (drawer != null && drawer.getVisibility() == View.VISIBLE) showDrawer(false);
         else if (urlBar != null && urlBar.getVisibility() == View.VISIBLE) urlBar.setVisibility(View.GONE);
+        else if (topPopup() != null) {
+            WebView p = topPopup();
+            if (p.canGoBack()) p.goBack();
+            else closePopup(p);
+        }
         else if (w != null && w.canGoBack()) w.goBack();
         else moveTaskToBack(true);
     }
