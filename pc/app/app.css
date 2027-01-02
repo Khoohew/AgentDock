@@ -102,3 +102,21 @@ button.add { padding: 9px; border-radius: 10px; }
 .brand button { font-size: 13px; padding: 4px 14px; }
 .qwrap { margin-left:auto; display:flex; flex-direction:column; align-items:center; gap:1px; }
 #qtime { font-size:10px; color:var(--mut); line-height:1.2; }
+
+/* V1.9.18 緊湊卡片：小頭像、名稱＋備註一行、額度每項一行 */
+#list { gap: 3px; }
+.item { gap: 8px; padding: 7px 8px; border-radius: 10px; flex: none; border: 1px solid transparent; }
+.item.active { border-color: rgba(96,165,250,.55); }
+.av { width: 40px; height: 40px; font-size: 16px; }
+.body { flex: 1; min-width: 0; }
+.info { flex-direction: row; justify-content: flex-start; align-items: baseline; gap: 6px; }
+.nm { font-size: 13px; margin: 0; flex: none; max-width: 60%; }
+.sub { min-width: 0; font-size: 12px; opacity: 1; }
+.item .q { font-size: 11px; margin-top: 2px; word-break: normal; overflow-wrap: anywhere; }
+.q .row { display: grid; grid-template-columns: 24px 1fr 32px 58px; align-items: center; gap: 5px; line-height: 16px; }
+.q .row .lb { font-size: 11px; }
+.q .row .vl { font-size: 11px; text-align: right; overflow: hidden; }
+.q .row .rs { font-size: 10px; margin: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.q .row .bar { height: 5px; margin: 0; }
+.q .row .bar.none { visibility: hidden; }
+.q .rs + .row { margin-top: 0; }

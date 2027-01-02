@@ -1,4 +1,4 @@
-const VERSION = '1.9.17';
+const VERSION = '1.9.18';
 if (!window.api) {
   // 沒有 preload：不是在本程式的視窗裡執行，或 preload 沒載入成功。把現場資訊直接顯示出來。
   document.body.style.cssText = 'display:block;padding:30px;font:14px/1.7 system-ui,"Microsoft JhengHei",sans-serif';
@@ -48,17 +48,20 @@ window.addEventListener('unhandledrejection', (e) => toast('發生錯誤：' + (
 /* ---------- 左側帳號列表 ---------- */
 function quotaLine(box, d) {
   const row = document.createElement('div'); row.className = 'row';
-  const lb = document.createElement('span'); lb.className = 'lb'; lb.textContent = d.label;
-  const vl = document.createElement('span'); vl.className = 'vl';
-  vl.textContent = d.used != null ? `剩餘 ${100 - d.used}%` : d.value;
-  row.append(lb, vl); box.append(row);
+  const cell = (cls, text) => { const e = document.createElement('span'); e.className = cls; e.textContent = text; row.append(e); return e; };
+  const reset = String(d.sub || '').replace(/每週上限[會將]於\s*/, '');
+  row.title = [d.label, reset].filter(Boolean).join('　');
+  cell('lb', String(d.label).replace(/(方案|符元)$/, ''));
+  const bar = cell('bar', '');
+  const vl = cell('vl', d.value);
   if (d.used != null) {
-    const bar = document.createElement('div'); bar.className = 'bar';
-    const i = document.createElement('i'); const rem = 100 - d.used;
-    i.style.width = rem + '%'; if (rem <= 10) i.className = 'low'; else if (rem <= 30) i.className = 'mid';
-    bar.append(i); box.append(bar);
-  }
-  if (d.sub) { const rs = document.createElement('div'); rs.className = 'rs'; rs.textContent = String(d.sub).replace(/每週上限會於\s*/,'').replace(/每週上限將於\s*/,''); box.append(rs); }
+    const rem = 100 - d.used;
+    const i = document.createElement('i'); i.style.width = rem + '%';
+    if (rem <= 10) i.className = 'low'; else if (rem <= 30) i.className = 'mid';
+    bar.append(i); vl.textContent = rem + '%';
+  } else bar.classList.add('none');
+  cell('rs', reset.replace(/(\d+)月(\d+)日\s*/, '$1/$2 '));
+  box.append(row);
 }
 
 function quotaEl(a) {
@@ -87,12 +90,14 @@ function renderList() {
     av.classList.add('av');
     const info = document.createElement('div'); info.className = 'info';
     const nm = document.createElement('div'); nm.className = 'nm'; nm.textContent = a.name;
-    const sub = document.createElement('div'); sub.className = 'sub'; sub.textContent = (p.email || hostOf(a.url)) + (a.proxy ? ' · 代理' : '');
+    const sub = document.createElement('div'); sub.className = 'sub'; sub.textContent = [a.note, a.proxy ? '代理' : ''].filter(Boolean).join(' · ');
     info.append(nm, sub);
-    const left = document.createElement('div'); left.className = 'left';
-    left.append(av, info);
-    it.append(left);
-    const q = quotaEl(a); if (q) it.append(q);
+    const body = document.createElement('div'); body.className = 'body';
+    body.append(info);
+    const q = quotaEl(a); if (q) body.append(q);
+    it.append(av, body);
+    it.title = [a.name, a.note, p.email, '按右鍵可修改備註'].filter(Boolean).join('\n');
+    it.oncontextmenu = (e) => { e.preventDefault(); openDlg(a); $('#fNote').focus(); };
     it.onclick = () => select(a.id).catch((e) => toast('切換失敗：' + e.message, true));
     // 拖曳排序
     it.draggable = true;
@@ -267,6 +272,7 @@ function openDlg(a) {
   $('#dlgTitle').textContent = a ? '帳號設定' : '新增帳號';
   $('#fName').value = a ? (a.nameAuto ? '' : a.name) : '';
   $('#fName').placeholder = a && a.nameAuto ? `目前自動使用：${a.name}` : '留空＝自動使用 Muse 帳號名稱';
+  $('#fNote').value = a ? a.note || '' : '';
   $('#fUrl').value = a ? a.url : PRESETS[0].u;
   $('#fProxy').value = a ? a.proxy || '' : '';
   $('#preset').value = '0';
@@ -283,6 +289,7 @@ $('#form').onsubmit = (e) => {
   const typed = $('#fName').value.trim();
   const raw = $('#fUrl').value.trim();
   if (!raw) return toast('請填寫網址', true);
+  const note = $('#fNote').value.trim();
   const url = fixUrl(raw); const proxy = $('#fProxy').value.trim();
   busy = true; setTimeout(() => (busy = false), 800);
   const avatarFile = $('#fAvatar').files && $('#fAvatar').files[0];
@@ -299,7 +306,7 @@ $('#form').onsubmit = (e) => {
     const proxyChanged = (a.proxy || '') !== proxy, urlChanged = a.url !== url;
     if (!typed) { a.nameAuto = true; a.name = (a.profile && (a.profile.name || a.profile.email)) || a.name; }
     else if (typed !== a.name) { a.nameAuto = false; a.name = typed; }
-    Object.assign(a, { url, proxy });
+    Object.assign(a, { url, proxy, note });
     applyAvatar(a);
     renderList(); persist(); dlg.close();
     (async () => {
@@ -308,7 +315,7 @@ $('#form').onsubmit = (e) => {
     })().catch((err) => toast('設定失敗：' + err.message, true));
   } else {
     const isMuse = kindOf({ url });
-    const a = { id: uid(), name: typed || (isMuse ? 'Muse' : hostOf(url)), nameAuto: !typed && !!isMuse, url, proxy };
+    const a = { id: uid(), name: typed || (isMuse ? 'Muse' : hostOf(url)), nameAuto: !typed && !!isMuse, url, proxy, note };
     state.accounts.push(a);
     applyAvatar(a);
     dlg.close();
